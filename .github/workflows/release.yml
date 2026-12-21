@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  issues: read
+  pull-requests: read
 
 jobs:
   verify:
@@ -32,26 +34,136 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate changelog from commits
-        run: |
-          CURRENT_TAG="${GITHUB_REF_NAME}"
-          PREV_TAG="$(git describe --tags --abbrev=0 "${CURRENT_TAG}^" 2>/dev/null || true)"
-          if [ -n "$PREV_TAG" ]; then
-            RANGE="${PREV_TAG}..${CURRENT_TAG}"
-            COMPARE_LINE="**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${CURRENT_TAG}"
-          else
-            RANGE="${CURRENT_TAG}"
-            COMPARE_LINE="**Commits**: https://github.com/${GITHUB_REPOSITORY}/commits/${CURRENT_TAG}"
-          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
-          COMMITS="$(git log "$RANGE" --pretty=format:'- %s (%h)' --no-merges)"
-          {
-            echo "## What's Changed"
-            echo ""
-            echo "$COMMITS"
-            echo ""
-            echo "$COMPARE_LINE"
-          } > release-notes.md
+      - name: Generate categorized changelog and acknowledgments
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { writeFileSync } from "node:fs";
+
+          const currentTag = process.env.CURRENT_TAG;
+          const repo = process.env.REPO;
+          const repoOwner = (repo?.split("/")[0] ?? "").toLowerCase();
+
+          const git = (args) => {
+            try {
+              return execFileSync("git", args, { encoding: "utf8" }).trim();
+            } catch {
+              return "";
+            }
+          };
+
+          const prevTag = git(["describe", "--tags", "--abbrev=0", `${currentTag}^`]);
+          const range = prevTag ? `${prevTag}..${currentTag}` : currentTag;
+          const compareLine = prevTag
+            ? `**Full Changelog**: https://github.com/${repo}/compare/${prevTag}...${currentTag}`
+            : `**Commits**: https://github.com/${repo}/commits/${currentTag}`;
+
+          const rawCommits = git(["log", range, "--no-merges", "--pretty=format:%h%x09%s"]);
+          const groups = [
+            { title: "Features", match: /^feat(?:\([^)]*\))?:/i, items: [] },
+            { title: "Security & Fixes", match: /^(?:fix|security)(?:\([^)]*\))?:/i, items: [] },
+            { title: "Performance & Refactors", match: /^(?:perf|refactor)(?:\([^)]*\))?:/i, items: [] },
+            { title: "Documentation", match: /^docs(?:\([^)]*\))?:/i, items: [] },
+            { title: "CI, Tests & Build", match: /^(?:ci|build|test)(?:\([^)]*\))?:/i, items: [] },
+            { title: "Other Changes", match: /.*/, items: [] },
+          ];
+
+          for (const line of rawCommits.split("\n").filter(Boolean)) {
+            const [hash, ...rest] = line.split("\t");
+            const subject = rest.join("\t").trim();
+            if (!subject || /^chore(?:\([^)]*\))?:\s*bump version\b/i.test(subject)) {
+              continue;
+            }
+            const cleanSubject = subject.replace(/^[a-z]+(?:\([^)]*\))?:\s*/i, "");
+            const formatted = cleanSubject.charAt(0).toUpperCase() + cleanSubject.slice(1);
+            const bucket = groups.find((g) => g.match.test(subject)) ?? groups[groups.length - 1];
+            bucket.items.push(`- ${formatted} (\`${hash}\`)`);
+          }
+
+          // Collect external contributors and issue reporters from merged PRs in this release range.
+          const acks = new Map();
+          const addAck = (login, reason) => {
+            if (!login) return;
+            const clean = login.replace(/^@/, "").trim();
+            if (!clean || clean.toLowerCase() === repoOwner || clean.endsWith("[bot]")) return;
+            const prev = acks.get(clean) ?? [];
+            if (!prev.includes(reason)) prev.push(reason);
+            acks.set(clean, prev);
+          };
+
+          const mergeSubjects = git(["log", range, "--merges", "--pretty=format:%s"]);
+          const prNumbers = new Set();
+          for (const m of mergeSubjects.matchAll(/Merge pull request #(\d+)/g)) {
+            prNumbers.add(m[1]);
+          }
+          for (const m of rawCommits.matchAll(/\(#(\d+)\)/g)) {
+            prNumbers.add(m[1]);
+          }
+
+          for (const prNum of prNumbers) {
+            try {
+              const json = execFileSync(
+                "gh",
+                ["pr", "view", prNum, "--repo", repo, "--json", "number,author,body"],
+                { encoding: "utf8" },
+              );
+              const pr = JSON.parse(json);
+              if (pr.author?.login) {
+                addAck(pr.author.login, `PR #${pr.number}`);
+              }
+              const body = pr.body ?? "";
+              const closedIssues = new Set();
+              for (const m of body.matchAll(/(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)) {
+                closedIssues.add(m[1]);
+              }
+              for (const issueNum of closedIssues) {
+                try {
+                  const issueJson = execFileSync(
+                    "gh",
+                    ["issue", "view", issueNum, "--repo", repo, "--json", "number,author"],
+                    { encoding: "utf8" },
+                  );
+                  const issueData = JSON.parse(issueJson);
+                  if (issueData.author?.login) {
+                    addAck(issueData.author.login, `reporting #${issueData.number}`);
+                  }
+                } catch {
+                  // ignore individual issue fetch errors
+                }
+              }
+              for (const match of body.matchAll(/(?:thanks to|acknowle\w*[^@\n]*)\s+@([a-zA-Z0-9-]+)/gi)) {
+                addAck(match[1], `PR #${pr.number}`);
+              }
+            } catch {
+              // ignore if PR lookup is unavailable
+            }
+          }
+
+          const sections = ["## What's Changed", ""];
+          for (const g of groups) {
+            if (g.items.length === 0) continue;
+            sections.push(`### ${g.title}`, "", ...g.items, "");
+          }
+
+          if (acks.size > 0) {
+            sections.push("### Acknowledgments", "");
+            for (const [login, reasons] of acks.entries()) {
+              sections.push(`- Thanks to @${login} (${reasons.join(", ")})`);
+            }
+            sections.push("");
+          }
+
+          sections.push(compareLine, "");
+          writeFileSync("release-notes.md", sections.join("\n"), "utf8");
+          EOF
 
       - name: Create GitHub Release
         env:
