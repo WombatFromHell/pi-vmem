@@ -6,7 +6,9 @@ import {
 } from "./gate.ts";
 import { applyHsaEmptyWrapper } from "./hsa.ts";
 import {
+  countLines,
   extractArtifactInfo,
+  formatByteSize,
   formatPagedOutHandle,
   formatRefId,
   VirtualContextStore,
@@ -134,12 +136,52 @@ export function computeHotStartIndex(
   return 0;
 }
 
+interface ToolCallMeta {
+  toolCallId: string;
+  toolName: string;
+  artifactKey: string;
+  summaryTarget: string;
+  isError: boolean;
+  hasNonText: boolean;
+}
+
 interface ColdCandidate {
   index: number;
   toolCallId: string;
-  ref: RefRecord;
+  toolName: string;
+  artifactKey: string;
+  summaryTarget: string;
+  rawText: string;
   rawTokens: number;
   savingsTokens: number;
+}
+
+function extractToolCallInputsFromMessages(
+  messages: readonly VctxMessageLike[],
+): Map<string, { name?: string; input: Record<string, unknown> }> {
+  const map = new Map<string, { name?: string; input: Record<string, unknown> }>();
+  for (const msg of messages) {
+    if (msg.role !== "assistant" || !Array.isArray(msg.content)) {
+      continue;
+    }
+    for (const item of msg.content) {
+      if (item === null || typeof item !== "object") continue;
+      const block = item as Record<string, unknown>;
+      if (block.type === "toolCall" && typeof block.id === "string" && block.id.length > 0) {
+        const args =
+          block.arguments !== null &&
+          typeof block.arguments === "object" &&
+          !Array.isArray(block.arguments)
+            ? (block.arguments as Record<string, unknown>)
+            : {};
+        map.set(block.id, {
+          name: typeof block.name === "string" ? block.name : undefined,
+          input: args,
+        });
+      }
+    }
+  }
+  return map;
 }
 
 function isCheckpointObject(value: unknown): value is EngineCheckpoint {
@@ -171,6 +213,7 @@ export class VirtualContextEngine {
   private pinnedArtifacts = new Set<string>();
   private refs: Record<string, RefRecord> = {};
   private toolCallToRef: Record<string, string> = {};
+  private toolCallMeta: Record<string, ToolCallMeta> = {};
   private manifest: ManifestEntry[] = [];
   private flushCount = 0;
   private faultCount = 0;
@@ -182,6 +225,7 @@ export class VirtualContextEngine {
       ...configInput,
     };
     this.store = new VirtualContextStore(this.config.storageRoot, this.config.sessionId);
+    this.nextRefSeq = Math.max(1, this.store.getMaxRefSeq() + 1);
   }
 
   recordAndWrapToolResult(input: RecordToolResultInput): RecordToolResultOutput {
@@ -239,60 +283,21 @@ export class VirtualContextEngine {
       };
     }
 
-    const seq = this.nextRefSeq++;
-    const refId = formatRefId(seq);
-    const written = this.store.writeRef(refId, rawText);
-    const estimatedTokens = estimateTextTokens(rawText);
     const isErrorPayload = input.isError || isShellErrorOutput(input.toolName, rawText);
-    const handle = formatPagedOutHandle(
-      refId,
-      input.toolName,
-      summaryTarget,
-      written.lines,
-      written.bytes,
-    );
-    const handleTokens = estimateTextTokens(handle);
-    const foldable =
-      !isErrorPayload &&
-      !hasNonText &&
-      estimatedTokens >= this.config.minFoldableTokens &&
-      estimatedTokens > handleTokens;
 
-    const timestamp = new Date().toISOString();
-    const record: RefRecord = {
-      refId,
+    // Record lightweight metadata in memory only; defer disk writes until an eligible
+    // cold payload is actually folded so errors, hot/pinned results, and pre-redaction
+    // outputs from other tool_result hooks never touch disk.
+    this.toolCallMeta[input.toolCallId] = {
       toolCallId: input.toolCallId,
       toolName: input.toolName,
       artifactKey,
       summaryTarget,
-      filePath: written.filePath,
-      lines: written.lines,
-      bytes: written.bytes,
-      estimatedTokens,
       isError: isErrorPayload,
-      foldable,
-      createdAt: timestamp,
-      handle,
+      hasNonText,
     };
 
-    this.refs[refId] = record;
-    this.toolCallToRef[input.toolCallId] = refId;
-    this.manifest.push({
-      seq,
-      refId,
-      toolCallId: input.toolCallId,
-      toolName: input.toolName,
-      artifactKey,
-      summaryTarget,
-      lines: written.lines,
-      bytes: written.bytes,
-      isError: isErrorPayload,
-      status: isErrorPayload ? "error" : this.pinnedArtifacts.has(artifactKey) ? "pinned" : "resident",
-      timestamp,
-    });
-
     return {
-      refRecord: record,
       wrappedContent: wrappedTextContent,
       didWrapHsa,
       detectedFault,
@@ -337,8 +342,9 @@ export class VirtualContextEngine {
 
     if (gateDecision.shouldFlush && analysis.candidates.length > 0) {
       for (const candidate of analysis.candidates) {
-        this.foldedMap[candidate.toolCallId] = candidate.ref.handle;
-        this.updateManifestStatus(candidate.ref.refId, "folded");
+        const ref = this.persistCandidateRef(candidate);
+        this.foldedMap[candidate.toolCallId] = ref.handle;
+        this.updateManifestStatus(ref.refId, "folded");
         reclaimedTokens += candidate.savingsTokens;
         foldedInBatch += 1;
       }
@@ -362,24 +368,29 @@ export class VirtualContextEngine {
 
   pageInAndPin(refId: string, startLine?: number, endLine?: number): PageInResult {
     const trimmed = refId.trim();
+    const maxBytes = this.config.maxReadRefBytes > 0 ? this.config.maxReadRefBytes : undefined;
+
     if (trimmed === "manifest") {
-      const formatted = this.store.formatManifest(this.manifest, startLine, endLine);
+      const formatted = this.store.formatManifest(this.manifest, startLine, endLine, { maxBytes });
       const rangeHeader =
-        startLine !== undefined || endLine !== undefined
+        startLine !== undefined || endLine !== undefined || formatted.truncated
           ? `[L2 Manifest | lines ${formatted.startLine}-${formatted.endLine} of ${formatted.totalLines}]\n`
           : `[L2 Manifest | ${this.manifest.length} entries]\n`;
+      const footer = this.formatTruncationFooter("manifest", formatted, maxBytes);
       return {
         found: true,
         isManifest: true,
         refId: "manifest",
-        text: `${rangeHeader}${formatted.text}`,
+        text: `${rangeHeader}${formatted.text}${footer}`,
         pinned: false,
         faultRecorded: false,
+        truncated: formatted.truncated,
+        nextStartLine: formatted.nextStartLine,
       };
     }
 
     const ref = this.refs[trimmed];
-    const readResult = this.store.readRef(trimmed, startLine, endLine);
+    const readResult = this.store.readRef(trimmed, startLine, endLine, { maxBytes });
     if (!readResult.found) {
       return {
         found: false,
@@ -409,16 +420,19 @@ export class VirtualContextEngine {
 
     const headerLabel = ref ? `${ref.toolName} ${ref.summaryTarget}` : trimmed;
     const header = `[Ref #${trimmed} | ${headerLabel} | lines ${readResult.startLine}-${readResult.endLine} of ${readResult.totalLines}]`;
+    const footer = this.formatTruncationFooter(trimmed, readResult, maxBytes);
 
     return {
       found: true,
       isManifest: false,
       refId: trimmed,
-      text: `${header}\n${readResult.text}`,
+      text: `${header}\n${readResult.text}${footer}`,
       ref,
       artifactKey,
       pinned,
       faultRecorded,
+      truncated: readResult.truncated,
+      nextStartLine: readResult.nextStartLine,
       checkpoint: pinned ? this.exportCheckpoint() : undefined,
     };
   }
@@ -455,8 +469,9 @@ export class VirtualContextEngine {
 
     if (candidates.length > 0) {
       for (const candidate of candidates) {
-        this.foldedMap[candidate.toolCallId] = candidate.ref.handle;
-        this.updateManifestStatus(candidate.ref.refId, "folded");
+        const ref = this.persistCandidateRef(candidate);
+        this.foldedMap[candidate.toolCallId] = ref.handle;
+        this.updateManifestStatus(ref.refId, "folded");
         reclaimedTokens += candidate.savingsTokens;
         foldedCount += 1;
       }
@@ -539,17 +554,19 @@ export class VirtualContextEngine {
   }
 
   restoreFromCheckpoints(entries: readonly unknown[]): boolean {
+    const diskFloor = this.store.getMaxRefSeq() + 1;
     let latest: EngineCheckpoint | undefined;
     for (const entry of entries) {
-      if (isCheckpointObject(entry)) {
+      if (isCheckpointObject(entry) && entry.sessionId === this.config.sessionId) {
         latest = entry;
       }
     }
     if (!latest) {
+      this.nextRefSeq = Math.max(this.nextRefSeq, diskFloor);
       return false;
     }
 
-    this.nextRefSeq = latest.nextRefSeq;
+    this.nextRefSeq = Math.max(latest.nextRefSeq, diskFloor);
     this.foldedMap = { ...latest.foldedMap };
     this.pinnedArtifacts = new Set(latest.pinnedArtifacts);
     this.refs = {};
@@ -583,35 +600,71 @@ export class VirtualContextEngine {
     }
   }
 
-  private ensureColdRefForHistoricalMessage(message: VctxToolResultLike): RefRecord | undefined {
-    const existingId = this.toolCallToRef[message.toolCallId];
+  private formatTruncationFooter(
+    refId: string,
+    result: { truncated?: boolean; startLine: number; endLine: number; totalLines: number; nextStartLine?: number },
+    maxBytes?: number,
+  ): string {
+    if (!result.truncated || !maxBytes) {
+      return "";
+    }
+    if (result.nextStartLine !== undefined) {
+      return `\n[... truncated at ${formatByteSize(maxBytes)} | Call read_ref("${refId}", startLine=${result.nextStartLine}) for remaining lines]`;
+    }
+    return `\n[... truncated at ${formatByteSize(maxBytes)} on line ${result.endLine} of ${result.totalLines}]`;
+  }
+
+  private persistCandidateRef(candidate: ColdCandidate): RefRecord {
+    const existingId = this.toolCallToRef[candidate.toolCallId];
     if (existingId && this.refs[existingId]) {
       return this.refs[existingId];
     }
 
-    const toolName = message.toolName ?? "tool";
-    if (toolName === "read_ref" || message.isError === true) {
-      return undefined;
-    }
-
-    const { text, hasNonText } = extractTextAndMedia(message.content);
-    if (hasNonText || isShellErrorOutput(toolName, text)) {
-      return undefined;
-    }
-
-    const estimatedTokens = estimateTextTokens(text);
-    if (estimatedTokens < this.config.minFoldableTokens) {
-      return undefined;
-    }
-
-    const recorded = this.recordAndWrapToolResult({
-      toolCallId: message.toolCallId,
-      toolName,
-      input: {},
-      content: [{ type: "text", text }],
+    this.nextRefSeq = Math.max(this.nextRefSeq, this.store.getMaxRefSeq() + 1);
+    const seq = this.nextRefSeq++;
+    const refId = formatRefId(seq);
+    const written = this.store.writeRef(refId, candidate.rawText);
+    const handle = formatPagedOutHandle(
+      refId,
+      candidate.toolName,
+      candidate.summaryTarget,
+      written.lines,
+      written.bytes,
+    );
+    const timestamp = new Date().toISOString();
+    const record: RefRecord = {
+      refId,
+      toolCallId: candidate.toolCallId,
+      toolName: candidate.toolName,
+      artifactKey: candidate.artifactKey,
+      summaryTarget: candidate.summaryTarget,
+      filePath: written.filePath,
+      lines: written.lines,
+      bytes: written.bytes,
+      estimatedTokens: estimateTextTokens(candidate.rawText),
       isError: false,
+      foldable: true,
+      createdAt: timestamp,
+      handle,
+    };
+
+    this.refs[refId] = record;
+    this.toolCallToRef[candidate.toolCallId] = refId;
+    this.manifest.push({
+      seq,
+      refId,
+      toolCallId: candidate.toolCallId,
+      toolName: candidate.toolName,
+      artifactKey: candidate.artifactKey,
+      summaryTarget: candidate.summaryTarget,
+      lines: written.lines,
+      bytes: written.bytes,
+      isError: false,
+      status: "folded",
+      timestamp,
     });
-    return recorded.refRecord;
+
+    return record;
   }
 
   private evaluateCandidatesGate(
@@ -660,7 +713,10 @@ export class VirtualContextEngine {
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]!;
       let msgTokens: number;
-      if (
+      if (msg.role === "system" && runtimeInfo.systemPromptTokens !== undefined) {
+        // System prompt tokens are accounted for once via runtimeInfo.systemPromptTokens.
+        msgTokens = 0;
+      } else if (
         isToolResultMessage(msg) &&
         Object.prototype.hasOwnProperty.call(this.foldedMap, msg.toolCallId)
       ) {
@@ -684,6 +740,7 @@ export class VirtualContextEngine {
       minHotTurns: this.config.minHotWindowTurns,
     });
     const candidates: ColdCandidate[] = [];
+    let recoveredToolInputs: Map<string, { name?: string; input: Record<string, unknown> }> | undefined;
 
     for (let i = 0; i < hotStartIndex; i++) {
       const msg = messages[i]!;
@@ -700,16 +757,59 @@ export class VirtualContextEngine {
         continue;
       }
 
-      const ref = this.ensureColdRefForHistoricalMessage(msg);
-      if (!ref || !ref.foldable || ref.isError) {
-        continue;
-      }
-      if (this.pinnedArtifacts.has(ref.artifactKey)) {
+      const meta = this.toolCallMeta[msg.toolCallId];
+      if (meta?.isError || meta?.hasNonText) {
         continue;
       }
 
+      const { text, hasNonText } = extractTextAndMedia(msg.content);
+      if (hasNonText) {
+        continue;
+      }
+
+      const existingRefId = this.toolCallToRef[msg.toolCallId];
+      const existingRef = existingRefId ? this.refs[existingRefId] : undefined;
+
+      let toolName = existingRef?.toolName ?? meta?.toolName ?? msg.toolName ?? "tool";
+      let artifactKey = existingRef?.artifactKey ?? meta?.artifactKey;
+      let summaryTarget = existingRef?.summaryTarget ?? meta?.summaryTarget;
+
+      if (!artifactKey || !summaryTarget) {
+        if (!recoveredToolInputs) {
+          recoveredToolInputs = extractToolCallInputsFromMessages(messages);
+        }
+        const recovered = recoveredToolInputs.get(msg.toolCallId);
+        if (recovered?.name && toolName === "tool") {
+          toolName = recovered.name;
+        }
+        const info = extractArtifactInfo(toolName, recovered?.input ?? {});
+        artifactKey = artifactKey ?? info.artifactKey;
+        summaryTarget = summaryTarget ?? info.summaryTarget;
+      }
+
+      if (toolName === "read_ref" || isShellErrorOutput(toolName, text)) {
+        continue;
+      }
+      if (this.pinnedArtifacts.has(artifactKey)) {
+        continue;
+      }
+
+      const estimatedTokens = estimateTextTokens(text);
+      if (estimatedTokens < this.config.minFoldableTokens) {
+        continue;
+      }
+
+      const previewHandle =
+        existingRef?.handle ??
+        formatPagedOutHandle(
+          "obs_000",
+          toolName,
+          summaryTarget,
+          countLines(text),
+          Buffer.byteLength(text, "utf8"),
+        );
       const rawTokens = projectedTokensPerMessage[i] ?? 0;
-      const handleTokens = estimateTextTokens(ref.handle, charsPerToken) + 4;
+      const handleTokens = estimateTextTokens(previewHandle, charsPerToken) + 4;
       const savingsTokens = rawTokens - handleTokens;
       if (savingsTokens <= 0) {
         continue;
@@ -718,7 +818,10 @@ export class VirtualContextEngine {
       candidates.push({
         index: i,
         toolCallId: msg.toolCallId,
-        ref,
+        toolName,
+        artifactKey,
+        summaryTarget,
+        rawText: text,
         rawTokens,
         savingsTokens,
       });
