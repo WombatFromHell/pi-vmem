@@ -1,6 +1,6 @@
 {
   "name": "pi-vctx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Cache-safe Virtual Context Engine for @earendil-works/pi-coding-agent with standalone Pi-agnostic core.",
   "type": "module",
