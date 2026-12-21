@@ -132,3 +132,9 @@ Or test ad hoc without linking:
 ```bash
 pi -e /path/to/pi-vctx/src/index.ts
 ```
+
+---
+
+## License
+
+[MIT](./LICENSE) © 2026 nethangabrielb
