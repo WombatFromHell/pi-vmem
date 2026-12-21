@@ -1,0 +1,490 @@
+import path from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import {
+  computeAdaptiveMinBatchTokens,
+  DEFAULT_ENGINE_SETTINGS,
+  detectGateMode,
+  estimateTextTokens,
+  OwnCacheMeter,
+  VirtualContextEngine,
+  type EngineConfigInput,
+  type GateMode,
+  type RuntimeContextInfo,
+} from "./core/index.ts";
+
+const CHECKPOINT_ENTRY_TYPE = "vctx-checkpoint";
+const STATUS_KEY = "vctx";
+const DEFAULT_CONTEXT_WINDOW = 200_000;
+const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
+
+const ReadRefParams = Type.Object({
+  id: Type.String({
+    description:
+      'Reference ID to retrieve (e.g. "obs_001") or "manifest" for the L2 session event ledger.',
+  }),
+  startLine: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      description: "Optional 1-indexed inclusive starting line number.",
+    }),
+  ),
+  endLine: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      description: "Optional 1-indexed inclusive ending line number.",
+    }),
+  ),
+});
+
+function parseEnvNumber(name: string, fallback: number, min: number, max?: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < min) return fallback;
+  if (max !== undefined && parsed > max) return fallback;
+  return parsed;
+}
+
+function parseEnvMode(raw: string | undefined): GateMode {
+  if (raw === "api" || raw === "local" || raw === "auto") {
+    return raw;
+  }
+  return DEFAULT_ENGINE_SETTINGS.mode;
+}
+
+function buildConfig(sessionId: string, cwd: string): EngineConfigInput {
+  return {
+    sessionId,
+    storageRoot: path.join(cwd, ".pi", "vctx"),
+    hotWindowTurns: Math.floor(
+      parseEnvNumber("VCTX_HOT_WINDOW", DEFAULT_ENGINE_SETTINGS.hotWindowTurns, 0),
+    ),
+    minBatchTokens: Math.floor(
+      parseEnvNumber("VCTX_MIN_BATCH_TOKENS", DEFAULT_ENGINE_SETTINGS.minBatchTokens, 1),
+    ),
+    cachePriceRatio: parseEnvNumber(
+      "VCTX_CACHE_PRICE_RATIO",
+      DEFAULT_ENGINE_SETTINGS.cachePriceRatio,
+      0,
+      1,
+    ),
+    localHighWaterRatio: parseEnvNumber(
+      "VCTX_LOCAL_HIGH_WATER",
+      DEFAULT_ENGINE_SETTINGS.localHighWaterRatio,
+      0.1,
+      0.99,
+    ),
+    estimatedRemainingTurns: parseEnvNumber(
+      "VCTX_ESTIMATED_REMAINING_TURNS",
+      DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns,
+      1,
+    ),
+    hardCeilingRatio: parseEnvNumber(
+      "VCTX_HARD_CEILING",
+      DEFAULT_ENGINE_SETTINGS.hardCeilingRatio,
+      0.1,
+      0.99,
+    ),
+    mode: parseEnvMode(process.env.VCTX_MODE),
+  };
+}
+
+function deriveModelCachePricing(ctx: ExtensionContext): {
+  cachePriceRatio?: number;
+  cacheWriteMultiplier?: number;
+  source: "env" | "model" | "default";
+} {
+  // Explicit VCTX_CACHE_PRICE_RATIO env override always wins.
+  const hasEnvOverride =
+    process.env.VCTX_CACHE_PRICE_RATIO !== undefined &&
+    process.env.VCTX_CACHE_PRICE_RATIO.trim().length > 0;
+
+  const cost = ctx.model?.cost;
+  const inputRate = cost?.input ?? 0;
+  const cacheReadRate = cost?.cacheRead ?? 0;
+  const cacheWriteRate = cost?.cacheWrite ?? 0;
+
+  const cacheWriteMultiplier =
+    inputRate > 0 && cacheWriteRate > inputRate ? cacheWriteRate / inputRate : 1.0;
+
+  if (hasEnvOverride) {
+    return { cacheWriteMultiplier, source: "env" };
+  }
+
+  if (inputRate > 0 && cacheReadRate > 0) {
+    return {
+      cachePriceRatio: Math.max(0, Math.min(1, cacheReadRate / inputRate)),
+      cacheWriteMultiplier,
+      source: "model",
+    };
+  }
+
+  return { cacheWriteMultiplier, source: "default" };
+}
+
+function resolveEffectiveContextWindow(pi: ExtensionAPI, ctx: ExtensionContext): number {
+  const model = ctx.model;
+  const rawWindow = model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+
+  let reserveTokens = DEFAULT_COMPACTION_RESERVE_TOKENS;
+  try {
+    const compaction = pi.getSettings().compaction;
+    const modelKey = model ? `${model.provider}/${model.id}` : undefined;
+    const overrideReserve = modelKey ? compaction?.modelOverrides?.[modelKey]?.reserveTokens : undefined;
+    const configuredReserve = overrideReserve ?? compaction?.reserveTokens;
+    if (typeof configuredReserve === "number" && Number.isFinite(configuredReserve) && configuredReserve >= 0) {
+      reserveTokens = configuredReserve;
+    }
+  } catch {
+    // Fallback to default reserveTokens if settings are unavailable before runner bind.
+  }
+
+  const usableWindow = Math.max(8_192, rawWindow - reserveTokens);
+  const envCapRaw = process.env.VCTX_CONTEXT_WINDOW?.trim();
+  if (envCapRaw) {
+    const parsed = Number(envCapRaw);
+    if (Number.isFinite(parsed) && parsed >= 8_192) {
+      return Math.min(usableWindow, Math.floor(parsed));
+    }
+  }
+  return usableWindow;
+}
+
+function buildRuntimeInfo(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  charsPerToken = 4,
+): RuntimeContextInfo {
+  const model = ctx.model;
+  const pricing = deriveModelCachePricing(ctx);
+  const effectiveContextWindow = resolveEffectiveContextWindow(pi, ctx);
+  const hasExplicitMinBatch =
+    process.env.VCTX_MIN_BATCH_TOKENS !== undefined &&
+    process.env.VCTX_MIN_BATCH_TOKENS.trim().length > 0;
+
+  return {
+    contextWindow: effectiveContextWindow,
+    provider: model?.provider,
+    baseUrl: model?.baseUrl,
+    modelId: model?.id,
+    systemPromptTokens: estimateTextTokens(ctx.getSystemPrompt(), charsPerToken),
+    cachePriceRatio: pricing.cachePriceRatio,
+    cacheWriteMultiplier: pricing.cacheWriteMultiplier,
+    minBatchTokens: hasExplicitMinBatch
+      ? undefined
+      : computeAdaptiveMinBatchTokens(effectiveContextWindow, DEFAULT_ENGINE_SETTINGS.minBatchTokens),
+    charsPerToken,
+  };
+}
+
+function formatPercent(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`;
+}
+
+export default function piVctxExtension(pi: ExtensionAPI): void {
+  let engine: VirtualContextEngine | undefined;
+  let meter: OwnCacheMeter | undefined;
+  let pendingFlushForMeter = false;
+  let observedCharsPerToken = 4;
+  let lastOutboundPayloadChars = 0;
+
+  const ensureEngine = (ctx: ExtensionContext): VirtualContextEngine => {
+    const sessionId = ctx.sessionManager.getSessionId() || "default";
+    if (!engine || engine.config.sessionId !== sessionId) {
+      const config = buildConfig(sessionId, ctx.cwd);
+      engine = new VirtualContextEngine(config);
+      meter = new OwnCacheMeter({ metricsPath: engine.store.metricsPath });
+      pendingFlushForMeter = false;
+      observedCharsPerToken = 4;
+      lastOutboundPayloadChars = 0;
+    }
+    return engine;
+  };
+
+  const updateStatusBar = (ctx: ExtensionContext): void => {
+    if (!ctx.hasUI || !engine || !meter) return;
+    const stats = engine.getStats();
+    const m = meter.getStats();
+    const mode = detectGateMode(buildRuntimeInfo(pi, ctx, observedCharsPerToken), engine.config.mode);
+    const cacheText = m.warmTurns > 0 ? formatPercent(m.warmCumulativeHitRate) : "--";
+    ctx.ui.setStatus(
+      STATUS_KEY,
+      `vctx[${mode}] cache:${cacheText} folded:${stats.foldedCount} pins:${stats.pinnedCount} flushes:${stats.flushCount}`,
+    );
+  };
+
+  const rehydrateFromSession = (ctx: ExtensionContext): void => {
+    const sessionId = ctx.sessionManager.getSessionId() || "default";
+    const config = buildConfig(sessionId, ctx.cwd);
+    engine = new VirtualContextEngine(config);
+    meter = new OwnCacheMeter({ metricsPath: engine.store.metricsPath });
+    pendingFlushForMeter = false;
+    observedCharsPerToken = 4;
+    lastOutboundPayloadChars = 0;
+
+    const checkpoints: unknown[] = [];
+    for (const entry of ctx.sessionManager.getBranch()) {
+      if (entry.type === "custom" && entry.customType === CHECKPOINT_ENTRY_TYPE) {
+        checkpoints.push(entry.data);
+      }
+    }
+    engine.restoreFromCheckpoints(checkpoints);
+    updateStatusBar(ctx);
+  };
+
+  pi.on("session_start", (_event, ctx) => {
+    rehydrateFromSession(ctx);
+  });
+
+  pi.on("session_tree", (_event, ctx) => {
+    rehydrateFromSession(ctx);
+  });
+
+  pi.on("tool_result", (event, ctx) => {
+    const active = ensureEngine(ctx);
+    const result = active.recordAndWrapToolResult({
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      input: event.input,
+      content: event.content,
+      isError: event.isError,
+      parentToolCallId: event.parentToolCallId,
+    });
+
+    if (result.detectedFault) {
+      pi.appendEntry(CHECKPOINT_ENTRY_TYPE, active.exportCheckpoint());
+      updateStatusBar(ctx);
+    }
+
+    if (result.didWrapHsa && result.wrappedContent) {
+      return { content: result.wrappedContent };
+    }
+  });
+
+  pi.on("context", (event, ctx) => {
+    const active = ensureEngine(ctx);
+    const projected = active.projectMessages(
+      event.messages,
+      buildRuntimeInfo(pi, ctx, observedCharsPerToken),
+    );
+
+    if (projected.didFlush && projected.checkpoint) {
+      pendingFlushForMeter = true;
+      pi.appendEntry(CHECKPOINT_ENTRY_TYPE, projected.checkpoint);
+      updateStatusBar(ctx);
+    }
+
+    // Returning undefined when unchanged preserves Pi's mid-conversation system messages verbatim.
+    if (!projected.didModify) {
+      return undefined;
+    }
+    return { messages: projected.messages };
+  });
+
+  pi.on("before_provider_request", (event, ctx) => {
+    const active = ensureEngine(ctx);
+    if (!meter) {
+      meter = new OwnCacheMeter({ metricsPath: active.store.metricsPath });
+    }
+    const stats = active.getStats();
+    const record = meter.recordRequest(event.payload, {
+      didFlush: pendingFlushForMeter,
+      flushCount: stats.flushCount,
+      faultCount: stats.faultCount,
+      pinnedCount: stats.pinnedCount,
+      foldedCount: stats.foldedCount,
+    });
+    lastOutboundPayloadChars = record.promptTokens * 4;
+    pendingFlushForMeter = false;
+    updateStatusBar(ctx);
+  });
+
+  pi.on("message_end", (event) => {
+    const msg = event.message;
+    if (msg.role !== "assistant" || !msg.usage || lastOutboundPayloadChars < 4_000) {
+      return;
+    }
+    const actualInputTokens =
+      msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite;
+    if (actualInputTokens >= 1_000) {
+      const sampleRatio = Math.max(2.5, Math.min(8.5, lastOutboundPayloadChars / actualInputTokens));
+      // Smooth update so tokenizer density adapts to the active model & repo without jitter.
+      observedCharsPerToken = observedCharsPerToken * 0.4 + sampleRatio * 0.6;
+    }
+  });
+
+  pi.on("session_before_compact", (event, ctx) => {
+    // Respect explicit manual /compact and overflow retries that require Pi's retry path.
+    if (event.reason === "manual" || event.willRetry) {
+      return undefined;
+    }
+
+    const active = ensureEngine(ctx);
+    const runtimeInfo = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
+    const messages = ctx.sessionManager.buildSessionProjection().messages;
+    const estimate = active.canEmergencyFold(messages, runtimeInfo);
+
+    // Case A: Existing foldedMap already keeps projected context safely below the ceiling.
+    // Cancel Pi's redundant compaction with ZERO new folds (100% prefix cache preservation).
+    if (
+      active.getStats().foldedCount > 0 &&
+      estimate.projectedTokensBefore < runtimeInfo.contextWindow * 0.92
+    ) {
+      return { cancel: true };
+    }
+
+    // Case C: Not enough eligible cold tokens for a meaningful batch -> fall back to Pi compaction
+    // instead of thrashing 1 file per turn.
+    if (!estimate.canFold) {
+      return undefined;
+    }
+
+    // Case B: One atomic batch fold frees real headroom below the ceiling.
+    const folded = active.forceBatchFold(messages, runtimeInfo);
+    if (!folded.didFlush || !folded.checkpoint) {
+      return undefined;
+    }
+
+    pendingFlushForMeter = true;
+    pi.appendEntry(CHECKPOINT_ENTRY_TYPE, folded.checkpoint);
+    updateStatusBar(ctx);
+
+    if (ctx.hasUI) {
+      ctx.ui.notify(
+        `pi-vctx folded ${folded.foldedCount} cold tool result(s) (~${folded.reclaimedTokens.toLocaleString()} tokens), skipping LLM compaction.`,
+        "info",
+      );
+    }
+
+    return { cancel: true };
+  });
+
+  pi.registerTool({
+    name: "read_ref",
+    label: "Read Ref",
+    description:
+      'Retrieve paged-out raw tool output by reference ID (e.g. "obs_001") or pass "manifest" to inspect the L2 session ledger. Reading a ref pins its artifact so future flushes keep fresh copies resident.',
+    promptSnippet:
+      'Retrieve paged-out tool outputs by ref ID (e.g. "obs_001") or inspect the L2 manifest with "manifest".',
+    parameters: ReadRefParams,
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+    },
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const active = ensureEngine(ctx);
+      const paged = active.pageInAndPin(params.id, params.startLine, params.endLine);
+
+      if (paged.checkpoint) {
+        pi.appendEntry(CHECKPOINT_ENTRY_TYPE, paged.checkpoint);
+        updateStatusBar(ctx);
+      }
+
+      return {
+        content: [{ type: "text", text: paged.text }],
+        details: {
+          refId: paged.refId,
+          found: paged.found,
+          isManifest: paged.isManifest,
+          pinned: paged.pinned,
+          faultRecorded: paged.faultRecorded,
+          artifactKey: paged.artifactKey,
+        },
+        isError: !paged.found,
+      };
+    },
+  });
+
+  pi.registerCommand("vctx", {
+    description: "Inspect or control the Virtual Context Engine (status | manifest | flush | pins | unpin <key>)",
+    getArgumentCompletions: (prefix) => {
+      const subcommands = ["status", "manifest", "flush", "pins", "unpin"];
+      return subcommands
+        .filter((cmd) => cmd.startsWith(prefix.trim().toLowerCase()))
+        .map((cmd) => ({ value: cmd, label: cmd }));
+    },
+    handler: async (args, ctx) => {
+      const active = ensureEngine(ctx);
+      const trimmed = args.trim();
+      const [subcommand = "status", ...rest] = trimmed.split(/\s+/);
+      const arg = rest.join(" ").trim();
+
+      switch (subcommand.toLowerCase()) {
+        case "":
+        case "status": {
+          const stats = active.getStats();
+          const m = meter?.getStats();
+          const runtime = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
+          const pricing = deriveModelCachePricing(ctx);
+          const mode = detectGateMode(runtime, active.config.mode);
+          const effectiveC = runtime.cachePriceRatio ?? active.config.cachePriceRatio;
+          const effectiveW = runtime.cacheWriteMultiplier ?? 1.0;
+          const effectiveMinBatch = runtime.minBatchTokens ?? active.config.minBatchTokens;
+          const lines = [
+            `pi-vctx status (session ${stats.sessionId})`,
+            `  mode: ${mode} (configured: ${stats.mode}) | window: ${runtime.contextWindow.toLocaleString()} | minBatch: ${effectiveMinBatch.toLocaleString()}`,
+            `  pricing: c=${effectiveC.toFixed(3)} (${pricing.source}), w=${effectiveW.toFixed(2)}`,
+            `  refs: ${stats.refsCount} | folded: ${stats.foldedCount} | pinned: ${stats.pinnedCount}`,
+            `  flushes: ${stats.flushCount} | faults: ${stats.faultCount} | saved: ~${stats.tokensSavedTotal.toLocaleString()} tokens`,
+            `  own-cache: turns=${m?.turns ?? 0} warmHit=${formatPercent(m?.warmCumulativeHitRate ?? 0)} overallHit=${formatPercent(m?.cumulativeHitRate ?? 0)}`,
+          ];
+          ctx.ui.notify(lines.join("\n"), "info");
+          return;
+        }
+        case "manifest": {
+          ctx.ui.notify(active.getManifestText(), "info");
+          return;
+        }
+        case "flush": {
+          const messages = ctx.sessionManager.buildSessionProjection().messages;
+          const folded = active.forceBatchFold(
+            messages,
+            buildRuntimeInfo(pi, ctx, observedCharsPerToken),
+          );
+          if (!folded.didFlush || !folded.checkpoint) {
+            ctx.ui.notify("pi-vctx: no eligible cold tool outputs to fold.", "info");
+            return;
+          }
+          pendingFlushForMeter = true;
+          pi.appendEntry(CHECKPOINT_ENTRY_TYPE, folded.checkpoint);
+          updateStatusBar(ctx);
+          ctx.ui.notify(
+            `pi-vctx flushed ${folded.foldedCount} tool result(s), reclaiming ~${folded.reclaimedTokens.toLocaleString()} tokens.`,
+            "info",
+          );
+          return;
+        }
+        case "pins": {
+          const pins = active.getPinnedArtifacts();
+          ctx.ui.notify(
+            pins.length > 0 ? `Pinned artifacts:\n${pins.join("\n")}` : "No pinned artifacts.",
+            "info",
+          );
+          return;
+        }
+        case "unpin": {
+          if (!arg) {
+            ctx.ui.notify("Usage: /vctx unpin <artifactKey>", "warning");
+            return;
+          }
+          const removed = active.unpinArtifact(arg);
+          if (removed) {
+            pi.appendEntry(CHECKPOINT_ENTRY_TYPE, active.exportCheckpoint());
+            updateStatusBar(ctx);
+            ctx.ui.notify(`Unpinned ${arg}.`, "info");
+          } else {
+            ctx.ui.notify(`Artifact not pinned: ${arg}`, "warning");
+          }
+          return;
+        }
+        default: {
+          ctx.ui.notify(
+            `Unknown /vctx subcommand "${subcommand}". Use: status | manifest | flush | pins | unpin <key>`,
+            "warning",
+          );
+        }
+      }
+    },
+  });
+}
