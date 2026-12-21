@@ -38,6 +38,21 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Verify package.json version matches git tag
+        env:
+          CURRENT_TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { readFileSync } from "node:fs";
+          const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+          const expected = (process.env.CURRENT_TAG ?? "").replace(/^v/, "");
+          if (pkg.version !== expected) {
+            console.error(`Version mismatch: tag is ${process.env.CURRENT_TAG} but package.json is ${pkg.version}`);
+            process.exit(1);
+          }
+          console.log(`Verified package.json version ${pkg.version} matches tag ${process.env.CURRENT_TAG}.`);
+          EOF
+
       - name: Generate categorized changelog and acknowledgments
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -68,27 +83,31 @@ jobs:
 
           const rawCommits = git(["log", range, "--no-merges", "--pretty=format:%h%x09%s"]);
           const groups = [
-            { title: "Features", match: /^feat(?:\([^)]*\))?:/i, items: [] },
-            { title: "Security & Fixes", match: /^(?:fix|security)(?:\([^)]*\))?:/i, items: [] },
-            { title: "Performance & Refactors", match: /^(?:perf|refactor)(?:\([^)]*\))?:/i, items: [] },
-            { title: "Documentation", match: /^docs(?:\([^)]*\))?:/i, items: [] },
-            { title: "CI, Tests & Build", match: /^(?:ci|build|test)(?:\([^)]*\))?:/i, items: [] },
+            { title: "Features", match: /^feat(?:\([^)]*\))?!?:/i, items: [] },
+            { title: "Security & Fixes", match: /^(?:fix|security)(?:\([^)]*\))?!?:/i, items: [] },
+            { title: "Performance & Refactors", match: /^(?:perf|refactor)(?:\([^)]*\))?!?:/i, items: [] },
+            { title: "Documentation", match: /^docs(?:\([^)]*\))?!?:/i, items: [] },
+            { title: "CI, Tests & Build", match: /^(?:ci|build|test)(?:\([^)]*\))?!?:/i, items: [] },
             { title: "Other Changes", match: /.*/, items: [] },
           ];
 
           for (const line of rawCommits.split("\n").filter(Boolean)) {
             const [hash, ...rest] = line.split("\t");
             const subject = rest.join("\t").trim();
-            if (!subject || /^chore(?:\([^)]*\))?:\s*bump version\b/i.test(subject)) {
+            if (
+              !subject ||
+              /^chore(?:\([^)]*\))?:\s*bump version\b/i.test(subject) ||
+              /^v?\d+\.\d+\.\d+$/.test(subject)
+            ) {
               continue;
             }
-            const cleanSubject = subject.replace(/^[a-z]+(?:\([^)]*\))?:\s*/i, "");
+            const cleanSubject = subject.replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/i, "");
             const formatted = cleanSubject.charAt(0).toUpperCase() + cleanSubject.slice(1);
             const bucket = groups.find((g) => g.match.test(subject)) ?? groups[groups.length - 1];
             bucket.items.push(`- ${formatted} (\`${hash}\`)`);
           }
 
-          // Collect external contributors and issue reporters from merged PRs in this release range.
+          // Collect external contributors and issue reporters from commits & merged PRs in this release range.
           const acks = new Map();
           const addAck = (login, reason) => {
             if (!login) return;
@@ -98,6 +117,36 @@ jobs:
             if (!prev.includes(reason)) prev.push(reason);
             acks.set(clean, prev);
           };
+
+          const collectFromText = (text, sourceLabel) => {
+            const closedIssues = new Set();
+            for (const m of text.matchAll(/(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)) {
+              closedIssues.add(m[1]);
+            }
+            for (const issueNum of closedIssues) {
+              try {
+                const issueJson = execFileSync(
+                  "gh",
+                  ["issue", "view", issueNum, "--repo", repo, "--json", "number,author"],
+                  { encoding: "utf8" },
+                );
+                const issueData = JSON.parse(issueJson);
+                if (issueData.author?.login) {
+                  addAck(issueData.author.login, `reporting #${issueData.number}`);
+                }
+              } catch {
+                // ignore individual issue fetch errors
+              }
+            }
+            for (const match of text.matchAll(/(?:thanks to|acknowle\w*[^@\n]*)\s+@([a-zA-Z0-9-]+)/gi)) {
+              addAck(match[1], sourceLabel);
+            }
+          };
+
+          const rawBodies = git(["log", range, "--no-merges", "--pretty=format:%B%x1e"]);
+          for (const commitBody of rawBodies.split("\x1e").filter(Boolean)) {
+            collectFromText(commitBody, "commit");
+          }
 
           const mergeSubjects = git(["log", range, "--merges", "--pretty=format:%s"]);
           const prNumbers = new Set();
@@ -119,29 +168,7 @@ jobs:
               if (pr.author?.login) {
                 addAck(pr.author.login, `PR #${pr.number}`);
               }
-              const body = pr.body ?? "";
-              const closedIssues = new Set();
-              for (const m of body.matchAll(/(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)) {
-                closedIssues.add(m[1]);
-              }
-              for (const issueNum of closedIssues) {
-                try {
-                  const issueJson = execFileSync(
-                    "gh",
-                    ["issue", "view", issueNum, "--repo", repo, "--json", "number,author"],
-                    { encoding: "utf8" },
-                  );
-                  const issueData = JSON.parse(issueJson);
-                  if (issueData.author?.login) {
-                    addAck(issueData.author.login, `reporting #${issueData.number}`);
-                  }
-                } catch {
-                  // ignore individual issue fetch errors
-                }
-              }
-              for (const match of body.matchAll(/(?:thanks to|acknowle\w*[^@\n]*)\s+@([a-zA-Z0-9-]+)/gi)) {
-                addAck(match[1], `PR #${pr.number}`);
-              }
+              collectFromText(pr.body ?? "", `PR #${pr.number}`);
             } catch {
               // ignore if PR lookup is unavailable
             }

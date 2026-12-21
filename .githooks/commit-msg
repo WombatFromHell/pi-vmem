@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+  exit 0
+fi
+
+SUBJECT="$(head -n 1 "$MSG_FILE" | tr -d '\r')"
+
+# Allow merge, revert, fixup/squash, and bare semver version commits.
+if printf '%s\n' "$SUBJECT" | grep -Eq '^(Merge |Revert |fixup! |squash! |v?[0-9]+\.[0-9]+\.[0-9]+)'; then
+  exit 0
+fi
+
+PATTERN='^(feat|fix|security|perf|refactor|docs|ci|build|test|chore)(\([a-z0-9._-]+\))?!?: .+'
+if ! printf '%s\n' "$SUBJECT" | grep -Eq "$PATTERN"; then
+  cat >&2 <<EOF
+Invalid commit message subject:
+  $SUBJECT
+
+Expected Conventional Commits format:
+  <type>[(scope)]: <imperative summary>
+
+Allowed types: feat, fix, security, perf, refactor, docs, ci, build, test, chore
+Example: fix(gate): bypass minBatchTokens at imminent local overflow
+EOF
+  exit 1
+fi
