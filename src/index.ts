@@ -9,6 +9,7 @@ import {
   OwnCacheMeter,
   VirtualContextEngine,
   type EngineConfigInput,
+  type GateDecisionReason,
   type GateMode,
   type RuntimeContextInfo,
 } from "./core/index.ts";
@@ -182,6 +183,28 @@ function formatPercent(ratio: number): string {
   return `${(ratio * 100).toFixed(1)}%`;
 }
 
+export function formatFlushReason(reason: GateDecisionReason): string {
+  switch (reason) {
+    case "break_even":
+      return "break-even";
+    case "hard_ceiling":
+      return "safety ceiling";
+    case "local_high_water":
+      return "local high-water";
+    default:
+      return reason.replace(/_/g, " ");
+  }
+}
+
+export function formatAutoFlushNotification(
+  foldedInBatch: number,
+  reclaimedTokens: number,
+  reason: GateDecisionReason,
+): string {
+  const itemLabel = foldedInBatch === 1 ? "tool result" : "tool results";
+  return `⚡ pi-vctx folded ${foldedInBatch} ${itemLabel} (~${reclaimedTokens.toLocaleString()} tokens reclaimed, ${formatFlushReason(reason)})`;
+}
+
 export default function piVctxExtension(pi: ExtensionAPI): void {
   let engine: VirtualContextEngine | undefined;
   let meter: OwnCacheMeter | undefined;
@@ -273,6 +296,16 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       pendingFlushForMeter = true;
       pi.appendEntry(CHECKPOINT_ENTRY_TYPE, projected.checkpoint);
       updateStatusBar(ctx);
+      if (ctx.hasUI) {
+        ctx.ui.notify(
+          formatAutoFlushNotification(
+            projected.foldedInBatch,
+            projected.reclaimedTokens,
+            projected.gateDecision.reason,
+          ),
+          "info",
+        );
+      }
     }
 
     // Returning undefined when unchanged preserves Pi's mid-conversation system messages verbatim.
