@@ -48,6 +48,8 @@ export interface EngineConfig {
   minFoldableTokens: number;
   mode: GateMode;
   enableHsaEmptyWrap: boolean;
+  /** Maximum UTF-8 bytes returned by a single read_ref call (0 disables cap). */
+  maxReadRefBytes: number;
 }
 
 export type EngineConfigInput = Partial<EngineConfig> & {
@@ -118,6 +120,8 @@ export interface RuntimeContextInfo {
   minBatchTokens?: number;
   /** Optional empirical chars-per-token ratio calibrated from provider usage (defaults to 4.0). */
   charsPerToken?: number;
+  /** True when the active model reports non-zero API billing rates (distinguishes LAN proxies from free local rigs). */
+  hasModelCost?: boolean;
 }
 
 export type GateDecisionReason =
@@ -193,6 +197,8 @@ export interface PageInResult {
   artifactKey?: string;
   pinned: boolean;
   faultRecorded: boolean;
+  truncated?: boolean;
+  nextStartLine?: number;
   checkpoint?: EngineCheckpoint;
 }
 
