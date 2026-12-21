@@ -14,7 +14,7 @@ Cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent` with a s
 
 - **Zero-config model adaptation:** Automatically derives effective context budget (`model.contextWindow - compaction.reserveTokens`), cache pricing (`c` and `w` from `model.cost`), adaptive batch size (`35%` of effective window, `[4k, 20k]`), token-bounded hot window (`max 8 turns` / `30%` of window, narrowing to `15%` with `min 2 turns` on forced ceiling/local flushes), and empirical `charsPerToken` density from live provider usage.
 
-- **Lossless on-demand paging & fault pinning:** Every raw tool output is persisted atomically under `.pi/vctx/<sessionId>/refs/`. Calling `read_ref(id)` (or re-reading a paged-out file) returns content at the conversation tail without mutating historical turns, and pins that `artifactKey` so active working sets never thrash.
+- **Lossless on-demand paging & fault pinning:** Eligible cold tool outputs are written lazily at fold time (post-redaction, never errors or hot/pinned payloads) with atomic `O_EXCL` `0o600` files inside `0o700` symlink-checked `.pi/vctx/<sessionId>/refs/` directories. Calling `read_ref(id)` (bounded per call with line pagination) or re-reading a paged-out file returns content at the conversation tail without mutating historical turns, and pins that `artifactKey` so active working sets never thrash.
 
 - **Turn-1 tool-boundary hygiene (HSA):** Converts silent empty outputs (`""`, `[]`, `{}`) from non-error search/lookup tools into explicit `EMPTY_RESULT` envelopes so short runs benefit immediately.
 
@@ -70,10 +70,16 @@ bench/
 | `VCTX_CACHE_PRICE_RATIO` | model-derived (fallback `0.1`) | Prefix cache read price ratio `c` (API mode); auto-derived from `model.cost.cacheRead / model.cost.input` when unset (`w` also auto-derived from `model.cost.cacheWrite`) |
 | `VCTX_ESTIMATED_REMAINING_TURNS` | `12` | Remaining turn horizon `R_est` (API mode) |
 | `VCTX_HARD_CEILING` | `0.80` | Hard safety ceiling ratio of effective window (API mode; imminent overflow bypass at `0.95`) |
-| `VCTX_LOCAL_HIGH_WATER` | `0.65` | High-water ratio of effective window (local fixed-KV mode) |
+| `VCTX_LOCAL_HIGH_WATER` | `0.65` | High-water ratio of effective window (local fixed-KV mode; imminent overflow bypass at `0.95`) |
 | `VCTX_MODE` | `auto` | Gate mode: `auto`, `api`, or `local` |
+| `VCTX_READ_REF_MAX_BYTES` | `32768` | Maximum UTF-8 bytes returned per `read_ref` call before paginating (`0` disables cap) |
+| `VCTX_RETENTION_DAYS` | `7` | Auto-prune expired session directories under `.pi/vctx/` on `session_start` (`0` disables pruning) |
+| `VCTX_HSA_EMPTY_WRAP` | `true` | Wrap silent empty non-error search results in explicit `EMPTY_RESULT` envelopes (`0`/`false` disables) |
+| `VCTX_INTERCEPT_COMPACT` | `true` | Intercept auto-compaction via `session_before_compact` (`0`/`false` disables) |
 
-In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstudio`, `basalt`, `localhost`, `127.0.0.1`) use the local fixed-KV high-water gate; hosted APIs use the break-even cache gate.
+In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstudio`, `basalt`, `localhost`, `127.0.0.1`, and zero-cost LAN/Tailscale endpoints such as `192.168.x.x`, `10.x.x.x`, `100.64.0.0/10`, `*.ts.net`) use the local fixed-KV high-water gate; hosted APIs (including paid corporate gateways on private IPs) use the break-even cache gate.
+
+> **Extension load order (`session_before_compact`):** Pi short-circuits remaining `session_before_compact` handlers when an extension returns `{ cancel: true }`. If you also use pre-compaction side-effect extensions (such as `memory-flush`), load `pi-vctx` **before** them so cancelled compactions do not trigger redundant handoffs, or set `VCTX_INTERCEPT_COMPACT=0` to let the other extension control compaction.
 
 ---
 
