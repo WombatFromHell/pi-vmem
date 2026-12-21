@@ -1,6 +1,6 @@
 # pi-vctx
 
-[npm](https://www.npmjs.com/package/pi-vctx) · [Pi Catalog](https://pi.dev/packages/pi-vctx)
+[![npm version](https://img.shields.io/npm/v/pi-vctx?style=flat-square&logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/pi-vctx) [![Pi Catalog](https://img.shields.io/badge/Pi-Catalog-2563EB?style=flat-square)](https://pi.dev/packages/pi-vctx)
 
 ![pi-vctx: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](./pi-vctx.png)
 
