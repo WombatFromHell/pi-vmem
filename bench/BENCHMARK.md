@@ -45,7 +45,23 @@ Workload (`compaction-gauntlet`): 3 early spec files containing 6 exact non-gues
 - **Zero-overhead frontier parity:** On `openai-codex / gpt-6.3-astra` (`medium`), the model used targeted line-range reads (~5.5k tokens total) and `pi-vctx` stayed completely passive (`0` flushes, `96.8%` provider cache hit vs. `96.7%` own-cache meter, lower cost `$0.11892` vs. `$0.12074`, lower p95 `4.2s` vs. `4.7s`).
 - **Long-horizon cost savings (Tier 1, realistic 200k+ windows):** On 6 real 190-326 turn Pi sessions, `pi-vctx` cut billed tokens **-38.4% to -39.5%** at `c = 0.10` and **-21.7%** at `c = 0.02` (vs. naive rolling masking inflating `c = 0.02` cost by **+43.7%**), holding **97.4%-99.1%** warm cache hit rates with only 1-3 flushes per session.
 
-## 4. Reproducing Benchmarks
+## 4. Live Production Trace (Full `272k` Window, Real Application Repo)
+
+To complement the offline replays (Tier 1) and the `40k`-capped synthetic gauntlet (Tier 2), we also observed `pi-vctx` with pure default settings on an anonymized **152-turn live coding session** (`gpt-6.3-astra`, `272k` context window) in a production TypeScript application repo:
+
+| Session Phase | Turns | Provider Actual Input Tokens | Flushes | Folded Tool Results | Page Faults | LLM Compactions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Passive growth (prefix cache intact) | 1 - 128 | up to 254,493 | 0 | 0 | 0 | 0 |
+| Single atomic batch flush | 129 | **77,243 (-69.6%)** | 1 | 80 | 0 | 0 |
+| Continued post-flush work | 130 - 152 | 77,243 -> 108,288 | 1 (no new flush) | 80 | **0** | **0** |
+
+- **Zero premature churn:** `pi-vctx` stayed completely passive across the first 128 turns, preserving full prefix caching until the session approached the effective window ceiling.
+- **One flush replaced LLM compaction:** At turn 129, a single programmatic batch fold evicted 80 cold tool results and cut actual provider input tokens by **177,250 tokens (-69.6%)** with zero LLM compaction pause.
+- **Zero thrashing afterward:** Across the remaining 23 turns (`77k -> 108k` tokens), the model needed zero `read_ref` page-ins (`0` page faults) and triggered no further flushes.
+
+---
+
+## 5. Reproducing Benchmarks
 
 ```bash
 # Tier 1: offline replay on synthetic traces

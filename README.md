@@ -116,6 +116,12 @@ See [bench/BENCHMARK.md](bench/BENCHMARK.md) for the final verified Tier 1 (real
 
 **0 LLM compactions (`0.0s`)** vs. vanilla's **5 compactions (`74.0s` stalled)**, cutting wall time **-45%** on `deepseek/deepseek-v4.1-flash` (`197.0s` PASS vs. `360.1s` TIMEOUT) and **-43%** on `z-ai/glm-5.3-flash` (`52.0s` vs. `91.0s`, near-identical cost), with zero-overhead parity on `openai-codex / gpt-6.3-astra` (`96.8%` provider cache hit vs. `96.7%` own-cache meter, `$0.11892` vs. `$0.12074`).
 
+### Live Production Trace
+
+*152-turn real application session on `gpt-6.3-astra` (`272k` window, default config)*
+
+Stayed completely passive for 128 turns (`0` flushes), then fired **1 atomic batch flush** at turn 129 folding **80 cold tool results**, dropping actual provider input tokens from **254,493 to 77,243 (-69.6%)** with **0 LLM compactions**, **0 page faults**, and **0 additional flushes** across the remaining 23 turns.
+
 ---
 
 ## Linking in Pi
