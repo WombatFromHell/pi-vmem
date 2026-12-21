@@ -1,21 +1,53 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { VirtualContextStore } from "../src/core/store.ts";
 import piVctxExtension, {
   formatAutoFlushNotification,
   formatFlushReason,
 } from "../src/index.ts";
 
 type EventHandler = (event: unknown, ctx: ExtensionContext) => unknown;
+type RegisteredTool = {
+  name: string;
+  execute: (
+    toolCallId: string,
+    params: Record<string, unknown>,
+    signal: unknown,
+    onUpdate: unknown,
+    ctx: ExtensionContext,
+  ) => Promise<{ content: Array<{ type: string; text: string }>; details: Record<string, unknown>; isError?: boolean }>;
+};
+type RegisteredCommand = {
+  handler: (args: string, ctx: ExtensionContext) => Promise<void>;
+};
 
-function createMockHarness(options: { cwd: string; sessionId: string; hasUI: boolean; contextWindow?: number }) {
+interface MockHarnessOptions {
+  cwd: string;
+  sessionId: string;
+  hasUI: boolean;
+  contextWindow?: number;
+  provider?: string;
+  baseUrl?: string;
+  cost?: { input: number; cacheRead: number; cacheWrite: number };
+  branchEntries?: Array<{ type: string; customType?: string; data?: unknown }>;
+  projectionMessages?: Array<Record<string, unknown>>;
+}
+
+function createMockHarness(options: MockHarnessOptions) {
   const handlers = new Map<string, EventHandler>();
+  const tools = new Map<string, RegisteredTool>();
+  const commands = new Map<string, RegisteredCommand>();
   const notifications: Array<{ message: string; level: string }> = [];
   const statuses: Array<{ key: string; text: string }> = [];
   const appendedEntries: Array<{ customType: string; data: unknown }> = [];
+
+  let currentSessionId = options.sessionId;
+  let branchEntries = options.branchEntries ?? [];
+  let projectionMessages = options.projectionMessages ?? [];
 
   const pi = {
     on(event: string, handler: EventHandler) {
@@ -27,31 +59,36 @@ function createMockHarness(options: { cwd: string; sessionId: string; hasUI: boo
     getSettings() {
       return { compaction: { reserveTokens: 0 } };
     },
-    registerTool() {},
-    registerCommand() {},
+    registerTool(tool: RegisteredTool) {
+      tools.set(tool.name, tool);
+    },
+    registerCommand(name: string, cmd: RegisteredCommand) {
+      commands.set(name, cmd);
+    },
   } as unknown as ExtensionAPI;
 
   const ctx = {
     cwd: options.cwd,
     hasUI: options.hasUI,
     model: {
-      provider: "anthropic",
+      provider: options.provider ?? "anthropic",
+      baseUrl: options.baseUrl,
       id: "claude-test",
       contextWindow: options.contextWindow ?? 40_000,
-      cost: { input: 3, cacheRead: 0.3, cacheWrite: 3.75 },
+      cost: options.cost ?? { input: 3, cacheRead: 0.3, cacheWrite: 3.75 },
     },
     getSystemPrompt() {
       return "You are a coding assistant.";
     },
     sessionManager: {
       getSessionId() {
-        return options.sessionId;
+        return currentSessionId;
       },
       getBranch() {
-        return [];
+        return branchEntries;
       },
       buildSessionProjection() {
-        return { messages: [] };
+        return { messages: projectionMessages };
       },
     },
     ui: {
@@ -72,6 +109,25 @@ function createMockHarness(options: { cwd: string; sessionId: string; hasUI: boo
       assert.ok(handler, `expected handler for ${eventName}`);
       return handler(event, ctx);
     },
+    async callTool(name: string, params: Record<string, unknown>) {
+      const tool = tools.get(name);
+      assert.ok(tool, `expected tool ${name}`);
+      return tool.execute("tc_tool", params, undefined, undefined, ctx);
+    },
+    async runCommand(name: string, args: string) {
+      const cmd = commands.get(name);
+      assert.ok(cmd, `expected command ${name}`);
+      return cmd.handler(args, ctx);
+    },
+    setSessionId(id: string) {
+      currentSessionId = id;
+    },
+    setBranchEntries(entries: Array<{ type: string; customType?: string; data?: unknown }>) {
+      branchEntries = entries;
+    },
+    setProjectionMessages(msgs: Array<Record<string, unknown>>) {
+      projectionMessages = msgs;
+    },
     notifications,
     statuses,
     appendedEntries,
@@ -80,6 +136,7 @@ function createMockHarness(options: { cwd: string; sessionId: string; hasUI: boo
 
 function buildFlushMessages(turns: number, linesPerTool: number) {
   const messages: Array<Record<string, unknown>> = [
+    { role: "system", content: "Leading system prompt" },
     { role: "user", content: [{ type: "text", text: "Inspect the codebase" }] },
   ];
   const toolEvents: Array<Record<string, unknown>> = [];
@@ -115,7 +172,32 @@ function buildFlushMessages(turns: number, linesPerTool: number) {
   return { messages, toolEvents };
 }
 
-describe("automatic flush notifications", () => {
+function withEnv(vars: Record<string, string | undefined>, fn: () => void | Promise<void>) {
+  const prev: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    prev[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  const restore = () => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  try {
+    const res = fn();
+    if (res && typeof (res as Promise<void>).finally === "function") {
+      return (res as Promise<void>).finally(restore);
+    }
+    restore();
+  } catch (err) {
+    restore();
+    throw err;
+  }
+}
+
+describe("automatic flush notifications and context_with_system", () => {
   it("formats singular, plural, and gate reasons cleanly", () => {
     assert.equal(formatFlushReason("break_even"), "break-even");
     assert.equal(formatFlushReason("hard_ceiling"), "safety ceiling");
@@ -131,7 +213,7 @@ describe("automatic flush notifications", () => {
     );
   });
 
-  it("notifies once on automatic flush when UI is available and stays silent on subsequent non-flush turns", () => {
+  it("notifies once on automatic flush when UI is available, preserves system messages, and stays silent on subsequent non-flush turns", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-notify-"));
     try {
       const harness = createMockHarness({
@@ -142,14 +224,19 @@ describe("automatic flush notifications", () => {
       });
 
       const { messages, toolEvents } = buildFlushMessages(18, 120);
+      const midSystem = { role: "system", content: "Mid-conversation tool delta" };
+      messages.splice(6, 0, midSystem);
+
       for (const toolEvent of toolEvents) {
         harness.emit("tool_result", toolEvent);
       }
 
-      const firstProjection = harness.emit("context", { messages }) as
+      const firstProjection = harness.emit("context_with_system", { messages }) as
         | { messages: unknown[] }
         | undefined;
-      assert.ok(firstProjection, "expected context projection to modify messages on flush");
+      assert.ok(firstProjection, "expected context_with_system projection to modify messages on flush");
+      assert.equal(firstProjection.messages[0], messages[0], "leading system message preserved");
+      assert.equal(firstProjection.messages[6], midSystem, "mid-conversation system message preserved");
       assert.equal(harness.notifications.length, 1);
       assert.equal(harness.notifications[0]!.level, "info");
       assert.match(
@@ -163,7 +250,7 @@ describe("automatic flush notifications", () => {
         { role: "assistant", content: [{ type: "text", text: "Continuing work." }] },
         { role: "user", content: [{ type: "text", text: "Next step?" }] },
       ];
-      harness.emit("context", { messages: followUpMessages });
+      harness.emit("context_with_system", { messages: followUpMessages });
       assert.equal(harness.notifications.length, 1);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -185,12 +272,264 @@ describe("automatic flush notifications", () => {
         harness.emit("tool_result", toolEvent);
       }
 
-      const projected = harness.emit("context", { messages }) as
+      const projected = harness.emit("context_with_system", { messages }) as
         | { messages: unknown[] }
         | undefined;
       assert.ok(projected, "expected flush to still occur in headless mode");
       assert.equal(harness.notifications.length, 0);
       assert.equal(harness.appendedEntries.length, 1);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("extension integration hooks (read_ref, compaction, rehydration, calibration, toggles)", () => {
+  it("executes read_ref with byte cap, pagination, manifest view, and checkpoint pinning", async () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-readref-"));
+    try {
+      await withEnv({ VCTX_READ_REF_MAX_BYTES: "512" }, async () => {
+        const harness = createMockHarness({
+          cwd: tempDir,
+          sessionId: "read-ref-int",
+          hasUI: true,
+          contextWindow: 40_000,
+        });
+
+        const { messages, toolEvents } = buildFlushMessages(18, 120);
+        for (const te of toolEvents) harness.emit("tool_result", te);
+        harness.emit("context_with_system", { messages });
+
+        const manifestRes = await harness.callTool("read_ref", { id: "manifest" });
+        assert.equal(manifestRes.isError, false);
+        assert.match(manifestRes.content[0]!.text, /#obs_001 \| read \| src\/file_1\.ts/);
+
+        const entriesBeforePin = harness.appendedEntries.length;
+        const page1 = await harness.callTool("read_ref", { id: "obs_001" });
+        assert.equal(page1.isError, false);
+        assert.equal(page1.details.pinned, true);
+        assert.equal(page1.details.faultRecorded, true);
+        assert.equal(page1.details.truncated, true);
+        assert.ok(typeof page1.details.nextStartLine === "number");
+        assert.match(page1.content[0]!.text, /truncated at 512B/);
+        assert.equal(harness.appendedEntries.length, entriesBeforePin + 1);
+
+        const missing = await harness.callTool("read_ref", { id: "obs_999" });
+        assert.equal(missing.isError, true);
+      });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles session_before_compact Cases A, B, C, manual/retry passthrough, and VCTX_INTERCEPT_COMPACT=0", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-compact-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "compact-int",
+        hasUI: true,
+        contextWindow: 40_000,
+      });
+
+      const { messages, toolEvents } = buildFlushMessages(14, 120);
+      for (const te of toolEvents) harness.emit("tool_result", te);
+      harness.setProjectionMessages(messages);
+
+      // Manual /compact and willRetry always pass through to Pi.
+      assert.equal(
+        harness.emit("session_before_compact", { reason: "manual", willRetry: false }),
+        undefined,
+      );
+      assert.equal(
+        harness.emit("session_before_compact", { reason: "threshold", willRetry: true }),
+        undefined,
+      );
+
+      // VCTX_INTERCEPT_COMPACT=0 disables interception completely.
+      withEnv({ VCTX_INTERCEPT_COMPACT: "0" }, () => {
+        assert.equal(
+          harness.emit("session_before_compact", { reason: "threshold", willRetry: false }),
+          undefined,
+        );
+      });
+
+      // Case B: emergency batch fold reclaims headroom and cancels Pi compaction.
+      const resB = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+      }) as { cancel: boolean } | undefined;
+      assert.deepEqual(resB, { cancel: true });
+      assert.equal(harness.appendedEntries.length, 1);
+
+      // Case A: already folded and below 0.92 ceiling -> cancels again with ZERO new folds/checkpoints.
+      const resA = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+      }) as { cancel: boolean } | undefined;
+      assert.deepEqual(resA, { cancel: true });
+      assert.equal(harness.appendedEntries.length, 1);
+
+      // Case C: fresh harness with tiny cold batch below minBatch -> falls back to Pi compaction.
+      const harnessC = createMockHarness({
+        cwd: tempDir,
+        sessionId: "compact-case-c",
+        hasUI: false,
+        contextWindow: 40_000,
+      });
+      const tiny = buildFlushMessages(3, 10);
+      for (const te of tiny.toolEvents) harnessC.emit("tool_result", te);
+      harnessC.setProjectionMessages(tiny.messages);
+      assert.equal(
+        harnessC.emit("session_before_compact", { reason: "threshold", willRetry: false }),
+        undefined,
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rehydrates safely across session_start/session_tree, ignores foreign checkpoints, and prunes expired sessions", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-rehydrate-"));
+    try {
+      const storageRoot = path.join(tempDir, ".pi", "vctx");
+      // Create an expired session older than 7 days.
+      const expiredStore = new VirtualContextStore(storageRoot, "expired-session");
+      expiredStore.writeRef("obs_001", "stale payload");
+      const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000);
+      utimesSync(expiredStore.refsDir, tenDaysAgo, tenDaysAgo);
+      utimesSync(expiredStore.sessionDir, tenDaysAgo, tenDaysAgo);
+
+      // Pre-existing obs_001 on disk for active session (e.g. from another branch).
+      const activeStore = new VirtualContextStore(storageRoot, "sess-main");
+      activeStore.writeRef("obs_001", "branch-1 original payload");
+
+      const foreignCheckpoint = {
+        version: 1,
+        sessionId: "other-session",
+        nextRefSeq: 2,
+        foldedMap: { tc_foreign: "[Paged out #obs_001]" },
+        pinnedArtifacts: ["file:foreign.ts"],
+        refs: {},
+        toolCallToRef: {},
+        manifest: [],
+        flushCount: 1,
+        faultCount: 0,
+        tokensSavedTotal: 1000,
+      };
+
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "sess-main",
+        hasUI: true,
+        contextWindow: 40_000,
+        branchEntries: [
+          { type: "custom", customType: "vctx-checkpoint", data: foreignCheckpoint },
+        ],
+      });
+
+      harness.emit("session_start", {});
+      // Expired session was pruned on session_start.
+      assert.equal(expiredStore.readRef("obs_001").found, false);
+
+      // Foreign checkpoint was ignored, and next fold must NOT overwrite obs_001 on disk!
+      const { messages, toolEvents } = buildFlushMessages(18, 120);
+      for (const te of toolEvents) harness.emit("tool_result", te);
+      const projected = harness.emit("context_with_system", { messages }) as
+        | { messages: Array<{ toolCallId?: string; content?: Array<{ text: string }> }> }
+        | undefined;
+      assert.ok(projected);
+      const firstFolded = projected.messages.find((m) => m.toolCallId === "tc_1");
+      assert.match(firstFolded!.content![0]!.text, /^\[Paged out #obs_002 \|/);
+      assert.equal(activeStore.readRef("obs_001").text, "branch-1 original payload");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("calibrates charsPerToken from message content rather than inflated JSON payloads in local mode", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-calib-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "local-calib",
+        hasUI: false,
+        contextWindow: 32_000,
+        provider: "llama.cpp",
+        baseUrl: "http://127.0.0.1:8080/v1",
+        cost: { input: 0, cacheRead: 0, cacheWrite: 0 },
+      });
+
+      // Turn 1: ~14k tokens of message text (below 0.65 * 32k = 20.8k).
+      const turn1 = buildFlushMessages(8, 100);
+      for (const te of turn1.toolEvents) harness.emit("tool_result", te);
+      assert.equal(harness.emit("context_with_system", { messages: turn1.messages }), undefined);
+
+      // Simulate a bloated JSON provider request (huge tool schemas, 3x the raw text chars!)
+      const hugeToolSchemas = Array.from({ length: 40 }, (_, i) => ({
+        name: `tool_${i}`,
+        description: "x".repeat(2_000),
+      }));
+      harness.emit("before_provider_request", {
+        payload: { model: "local", tools: hugeToolSchemas, messages: turn1.messages },
+      });
+
+      // Provider reports realistic ~14,500 input tokens (matching ~4 chars/token on messages).
+      // Before the fix, lastOutboundPayloadChars included hugeToolSchemas and pushed
+      // observedCharsPerToken up to ~7-8, causing 0.65 local flush to miss!
+      harness.emit("message_end", {
+        message: {
+          role: "assistant",
+          usage: { input: 14_500, cacheRead: 0, cacheWrite: 0 },
+        },
+      });
+
+      // Turn 2: ~22k tokens of message text (> 0.65 * 32k = 20.8k) MUST trigger local flush now!
+      const turn2 = buildFlushMessages(13, 100);
+      for (const te of turn2.toolEvents.slice(8)) harness.emit("tool_result", te);
+      const projected = harness.emit("context_with_system", { messages: turn2.messages }) as
+        | { messages: unknown[] }
+        | undefined;
+      assert.ok(projected, "local high-water flush must not be delayed by bloated JSON payload calibration");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports VCTX_HSA_EMPTY_WRAP=0 and never crashes before_provider_request if metrics path is a symlink", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-toggles-"));
+    try {
+      withEnv({ VCTX_HSA_EMPTY_WRAP: "0" }, () => {
+        const harness = createMockHarness({
+          cwd: tempDir,
+          sessionId: "hsa-disabled",
+          hasUI: false,
+        });
+        const res = harness.emit("tool_result", {
+          toolCallId: "tc_empty",
+          toolName: "grep",
+          input: { pattern: "missing" },
+          content: [{ type: "text", text: "" }],
+          isError: false,
+        });
+        assert.equal(res, undefined, "HSA empty wrap must be skipped when VCTX_HSA_EMPTY_WRAP=0");
+      });
+
+      // Symlinked metrics.jsonl must not crash before_provider_request.
+      const outside = path.join(tempDir, "outside.txt");
+      writeFileSync(outside, "safe", "utf8");
+      const sessDir = path.join(tempDir, ".pi", "vctx", "symlink-metrics");
+      mkdirSync(sessDir, { recursive: true });
+      symlinkSync(outside, path.join(sessDir, "metrics.jsonl"));
+
+      const harness2 = createMockHarness({
+        cwd: tempDir,
+        sessionId: "symlink-metrics",
+        hasUI: false,
+      });
+      assert.doesNotThrow(() => {
+        harness2.emit("before_provider_request", { payload: { messages: [] } });
+      });
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

@@ -74,6 +74,31 @@ describe("Dual-mode break-even and local high-water gate", () => {
     assert.equal(isLocalProvider("custom", "http://localhost:11434/v1"), true);
     assert.equal(isLocalProvider("custom", "http://127.0.0.1:8080/v1"), true);
 
+    // LAN / Tailscale rigs default to local when no paid model cost is configured,
+    // while paid corporate API proxies on private IPs stay in api mode.
+    assert.equal(isLocalProvider("custom", "http://192.168.1.50:8080/v1"), true);
+    assert.equal(isLocalProvider("custom", "http://10.0.0.42:8000/v1"), true);
+    assert.equal(isLocalProvider("custom", "http://100.88.12.3:8080/v1"), true);
+    assert.equal(isLocalProvider("custom", "http://rig.tail1234.ts.net:8080/v1"), true);
+    assert.equal(
+      isLocalProvider("custom", "http://192.168.1.50:4000/v1", { hasModelCost: true }),
+      false,
+    );
+    assert.equal(
+      detectGateMode(
+        { provider: "custom", baseUrl: "http://10.0.0.42:4000/v1", hasModelCost: true },
+        "auto",
+      ),
+      "api",
+    );
+    assert.equal(
+      detectGateMode(
+        { provider: "custom", baseUrl: "http://192.168.1.50:8080/v1", hasModelCost: false },
+        "auto",
+      ),
+      "local",
+    );
+
     assert.equal(isLocalProvider("anthropic", "https://api.anthropic.com"), false);
     assert.equal(isLocalProvider("openai", "https://api.openai.com/v1"), false);
     assert.equal(isLocalProvider("google", "https://generativelanguage.googleapis.com"), false);
@@ -101,6 +126,15 @@ describe("Dual-mode break-even and local high-water gate", () => {
     const trigger = shouldFlushLocal(20_000, 65_000, 100_000, localConfig);
     assert.equal(trigger.shouldFlush, true);
     assert.equal(trigger.reason, "local_high_water");
+
+    // Imminent KV overflow (>= 95% of window) bypasses minBatchTokens so local rigs never OOM.
+    const imminentLocal = shouldFlushLocal(3_000, 95_000, 100_000, localConfig);
+    assert.equal(imminentLocal.shouldFlush, true);
+    assert.equal(imminentLocal.reason, "local_high_water");
+
+    const imminentLocalEmpty = shouldFlushLocal(0, 99_000, 100_000, localConfig);
+    assert.equal(imminentLocalEmpty.shouldFlush, false);
+    assert.equal(imminentLocalEmpty.reason, "no_candidates");
 
     const viaEvaluate = evaluateGate({
       coldTokensB: 22_000,

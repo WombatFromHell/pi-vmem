@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -115,5 +115,34 @@ describe("Own-cache LCP accounting meter", () => {
     const recB = runB.recordRequest(payload);
 
     assert.equal(recB.cacheHitTokens, 0, "runB must not credit cache hits from runA");
+  });
+
+  it("refuses to follow symlinked metricsPath or safeRoot and writes metrics with 0o600 permissions", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-meter-sec-"));
+    try {
+      const outsideFile = path.join(tempDir, "outside.txt");
+      writeFileSync(outsideFile, "untouched", "utf8");
+
+      const safeRoot = path.join(tempDir, "vctx");
+      const sessionDir = path.join(safeRoot, "sess");
+      mkdirSync(sessionDir, { recursive: true });
+
+      const symlinkMetrics = path.join(sessionDir, "metrics.jsonl");
+      symlinkSync(outsideFile, symlinkMetrics);
+
+      const badMeter = new OwnCacheMeter({ metricsPath: symlinkMetrics, safeRoot });
+      assert.throws(() => badMeter.recordRequest({ messages: [] }), /symlink/i);
+      assert.equal(readFileSync(outsideFile, "utf8"), "untouched");
+
+      // Normal metrics file is created with 0o600 permissions on POSIX.
+      const goodMetrics = path.join(safeRoot, "sess-ok", "metrics.jsonl");
+      const goodMeter = new OwnCacheMeter({ metricsPath: goodMetrics, safeRoot });
+      goodMeter.recordRequest({ messages: [{ role: "user", content: "hi" }] });
+      if (process.platform !== "win32") {
+        assert.equal(statSync(goodMetrics).mode & 0o777, 0o600);
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

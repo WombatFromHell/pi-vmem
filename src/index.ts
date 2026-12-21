@@ -5,19 +5,24 @@ import {
   computeAdaptiveMinBatchTokens,
   DEFAULT_ENGINE_SETTINGS,
   detectGateMode,
+  estimateMessagesTokens,
   estimateTextTokens,
   OwnCacheMeter,
   VirtualContextEngine,
+  VirtualContextStore,
   type EngineConfigInput,
   type GateDecisionReason,
   type GateMode,
   type RuntimeContextInfo,
+  type VctxMessageLike,
 } from "./core/index.ts";
 
 const CHECKPOINT_ENTRY_TYPE = "vctx-checkpoint";
 const STATUS_KEY = "vctx";
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
+const DEFAULT_RETENTION_DAYS = 7;
+const MS_PER_DAY = 86_400_000;
 
 const ReadRefParams = Type.Object({
   id: Type.String({
@@ -54,6 +59,18 @@ function parseEnvMode(raw: string | undefined): GateMode {
   return DEFAULT_ENGINE_SETTINGS.mode;
 }
 
+function parseEnvBoolean(name: string, fallback: boolean): boolean {
+  const raw = process.env[name]?.trim().toLowerCase();
+  if (!raw) return fallback;
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") {
+    return false;
+  }
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") {
+    return true;
+  }
+  return fallback;
+}
+
 function buildConfig(sessionId: string, cwd: string): EngineConfigInput {
   return {
     sessionId,
@@ -88,6 +105,13 @@ function buildConfig(sessionId: string, cwd: string): EngineConfigInput {
       0.99,
     ),
     mode: parseEnvMode(process.env.VCTX_MODE),
+    enableHsaEmptyWrap: parseEnvBoolean(
+      "VCTX_HSA_EMPTY_WRAP",
+      DEFAULT_ENGINE_SETTINGS.enableHsaEmptyWrap,
+    ),
+    maxReadRefBytes: Math.floor(
+      parseEnvNumber("VCTX_READ_REF_MAX_BYTES", DEFAULT_ENGINE_SETTINGS.maxReadRefBytes, 0),
+    ),
   };
 }
 
@@ -164,6 +188,9 @@ function buildRuntimeInfo(
     process.env.VCTX_MIN_BATCH_TOKENS !== undefined &&
     process.env.VCTX_MIN_BATCH_TOKENS.trim().length > 0;
 
+  const cost = model?.cost;
+  const hasModelCost = (cost?.input ?? 0) > 0 || (cost?.cacheRead ?? 0) > 0;
+
   return {
     contextWindow: effectiveContextWindow,
     provider: model?.provider,
@@ -176,7 +203,17 @@ function buildRuntimeInfo(
       ? undefined
       : computeAdaptiveMinBatchTokens(effectiveContextWindow, DEFAULT_ENGINE_SETTINGS.minBatchTokens),
     charsPerToken,
+    hasModelCost,
   };
+}
+
+function computeProjectedEquivChars(
+  messages: readonly VctxMessageLike[],
+  systemPrompt: string,
+): number {
+  const nonSystem = messages.filter((msg) => msg.role !== "system");
+  const baseTokens = estimateMessagesTokens(nonSystem, 4) + estimateTextTokens(systemPrompt, 4);
+  return baseTokens * 4;
 }
 
 function formatPercent(ratio: number): string {
@@ -210,17 +247,20 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
   let meter: OwnCacheMeter | undefined;
   let pendingFlushForMeter = false;
   let observedCharsPerToken = 4;
-  let lastOutboundPayloadChars = 0;
+  let lastProjectedEquivChars = 0;
 
   const ensureEngine = (ctx: ExtensionContext): VirtualContextEngine => {
     const sessionId = ctx.sessionManager.getSessionId() || "default";
     if (!engine || engine.config.sessionId !== sessionId) {
       const config = buildConfig(sessionId, ctx.cwd);
       engine = new VirtualContextEngine(config);
-      meter = new OwnCacheMeter({ metricsPath: engine.store.metricsPath });
+      meter = new OwnCacheMeter({
+        metricsPath: engine.store.metricsPath,
+        safeRoot: engine.store.storageRoot,
+      });
       pendingFlushForMeter = false;
       observedCharsPerToken = 4;
-      lastOutboundPayloadChars = 0;
+      lastProjectedEquivChars = 0;
     }
     return engine;
   };
@@ -237,14 +277,31 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     );
   };
 
-  const rehydrateFromSession = (ctx: ExtensionContext): void => {
+  const rehydrateFromSession = (ctx: ExtensionContext, pruneOldSessions = false): void => {
     const sessionId = ctx.sessionManager.getSessionId() || "default";
     const config = buildConfig(sessionId, ctx.cwd);
+    if (pruneOldSessions) {
+      const retentionDays = parseEnvNumber("VCTX_RETENTION_DAYS", DEFAULT_RETENTION_DAYS, 0);
+      if (retentionDays > 0) {
+        try {
+          VirtualContextStore.pruneExpiredSessions(
+            config.storageRoot,
+            retentionDays * MS_PER_DAY,
+            sessionId,
+          );
+        } catch {
+          // Never abort session startup on cleanup errors.
+        }
+      }
+    }
     engine = new VirtualContextEngine(config);
-    meter = new OwnCacheMeter({ metricsPath: engine.store.metricsPath });
+    meter = new OwnCacheMeter({
+      metricsPath: engine.store.metricsPath,
+      safeRoot: engine.store.storageRoot,
+    });
     pendingFlushForMeter = false;
     observedCharsPerToken = 4;
-    lastOutboundPayloadChars = 0;
+    lastProjectedEquivChars = 0;
 
     const checkpoints: unknown[] = [];
     for (const entry of ctx.sessionManager.getBranch()) {
@@ -257,11 +314,11 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
   };
 
   pi.on("session_start", (_event, ctx) => {
-    rehydrateFromSession(ctx);
+    rehydrateFromSession(ctx, true);
   });
 
   pi.on("session_tree", (_event, ctx) => {
-    rehydrateFromSession(ctx);
+    rehydrateFromSession(ctx, false);
   });
 
   pi.on("tool_result", (event, ctx) => {
@@ -285,11 +342,20 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     }
   });
 
-  pi.on("context", (event, ctx) => {
+  // Use context_with_system so Pi preserves mid-conversation system messages verbatim
+  // even on turns after folding modifies historical toolResult objects.
+  pi.on("context_with_system", (event, ctx) => {
     const active = ensureEngine(ctx);
     const projected = active.projectMessages(
       event.messages,
       buildRuntimeInfo(pi, ctx, observedCharsPerToken),
+    );
+
+    // Calibrate charsPerToken from the exact message+system estimator used by the gate,
+    // never from JSON-serialized provider wire payloads.
+    lastProjectedEquivChars = computeProjectedEquivChars(
+      projected.messages,
+      ctx.getSystemPrompt(),
     );
 
     if (projected.didFlush && projected.checkpoint) {
@@ -308,7 +374,6 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       }
     }
 
-    // Returning undefined when unchanged preserves Pi's mid-conversation system messages verbatim.
     if (!projected.didModify) {
       return undefined;
     }
@@ -318,36 +383,48 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
   pi.on("before_provider_request", (event, ctx) => {
     const active = ensureEngine(ctx);
     if (!meter) {
-      meter = new OwnCacheMeter({ metricsPath: active.store.metricsPath });
+      meter = new OwnCacheMeter({
+        metricsPath: active.store.metricsPath,
+        safeRoot: active.store.storageRoot,
+      });
     }
     const stats = active.getStats();
-    const record = meter.recordRequest(event.payload, {
-      didFlush: pendingFlushForMeter,
-      flushCount: stats.flushCount,
-      faultCount: stats.faultCount,
-      pinnedCount: stats.pinnedCount,
-      foldedCount: stats.foldedCount,
-    });
-    lastOutboundPayloadChars = record.promptTokens * 4;
+    try {
+      meter.recordRequest(event.payload, {
+        didFlush: pendingFlushForMeter,
+        flushCount: stats.flushCount,
+        faultCount: stats.faultCount,
+        pinnedCount: stats.pinnedCount,
+        foldedCount: stats.foldedCount,
+      });
+    } catch {
+      // Never abort an outbound provider request if metrics persistence fails.
+    }
     pendingFlushForMeter = false;
     updateStatusBar(ctx);
   });
 
   pi.on("message_end", (event) => {
     const msg = event.message;
-    if (msg.role !== "assistant" || !msg.usage || lastOutboundPayloadChars < 4_000) {
+    if (msg.role !== "assistant" || !msg.usage || lastProjectedEquivChars < 4_000) {
       return;
     }
     const actualInputTokens =
       msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite;
     if (actualInputTokens >= 1_000) {
-      const sampleRatio = Math.max(2.5, Math.min(8.5, lastOutboundPayloadChars / actualInputTokens));
+      const sampleRatio = Math.max(
+        2.0,
+        Math.min(5.5, lastProjectedEquivChars / actualInputTokens),
+      );
       // Smooth update so tokenizer density adapts to the active model & repo without jitter.
       observedCharsPerToken = observedCharsPerToken * 0.4 + sampleRatio * 0.6;
     }
   });
 
   pi.on("session_before_compact", (event, ctx) => {
+    if (!parseEnvBoolean("VCTX_INTERCEPT_COMPACT", true)) {
+      return undefined;
+    }
     // Respect explicit manual /compact and overflow retries that require Pi's retry path.
     if (event.reason === "manual" || event.willRetry) {
       return undefined;
@@ -423,6 +500,8 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
           pinned: paged.pinned,
           faultRecorded: paged.faultRecorded,
           artifactKey: paged.artifactKey,
+          truncated: paged.truncated,
+          nextStartLine: paged.nextStartLine,
         },
         isError: !paged.found,
       };

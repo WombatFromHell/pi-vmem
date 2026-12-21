@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -270,7 +270,9 @@ describe("VirtualContextEngine", () => {
       assert.equal(freshAuthAfter.content[0]!.text, authPayload);
 
       const otherAfter = afterSecondFlush.messages.find((m) => m.toolCallId === "tc_other_1")!;
-      assert.match(otherAfter.content[0]!.text, /^\[Paged out #obs_003 \| read src\/other\.ts \|/);
+      // Pinned tc_auth_2 was never written to disk, so tc_other_1 receives obs_002.
+      assert.match(otherAfter.content[0]!.text, /^\[Paged out #obs_002 \| read src\/other\.ts \|/);
+      assert.deepEqual(readdirSync(engine.store.refsDir).sort(), ["obs_001.txt", "obs_002.txt"]);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -342,9 +344,10 @@ describe("VirtualContextEngine", () => {
       const hotMsg = forced.messages.find((m) => m.toolCallId === "tc_hot_ok")!;
       assert.equal(hotMsg.content[0]!.text, bigHotOk);
 
-      // Cold non-error tool result IS folded!
+      // Cold non-error tool result IS folded and is the ONLY file written to disk!
       const coldMsg = forced.messages.find((m) => m.toolCallId === "tc_cold_ok")!;
-      assert.match(coldMsg.content[0]!.text, /^\[Paged out #obs_002 \| read src\/app\.ts \|/);
+      assert.match(coldMsg.content[0]!.text, /^\[Paged out #obs_001 \| read src\/app\.ts \|/);
+      assert.deepEqual(readdirSync(engine.store.refsDir), ["obs_001.txt"]);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -609,6 +612,220 @@ describe("VirtualContextEngine", () => {
         res.messages.find((m) => m.toolCallId === "tc_d_9")!.content[0]!.text.startsWith("[Paged out"),
         false,
       );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("defers disk writes until fold so errors, hot payloads, and pre-redaction secrets never touch disk", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-lazy-write-"));
+    try {
+      const engine = new VirtualContextEngine({
+        sessionId: "lazy-write",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+      });
+
+      const unredacted = `${generateFileLines("secret_doc", 50, 80)}\nAPI_KEY=sk-live-secret-99999`;
+      const redacted = `${generateFileLines("secret_doc", 50, 80)}\nAPI_KEY=[REDACTED]`;
+
+      engine.recordAndWrapToolResult({
+        toolCallId: "tc_secret",
+        toolName: "read",
+        input: { path: "src/creds.ts" },
+        content: [{ type: "text", text: unredacted }],
+        isError: false,
+      });
+      engine.recordAndWrapToolResult({
+        toolCallId: "tc_err",
+        toolName: "bash",
+        input: { command: "npm test" },
+        content: [{ type: "text", text: "ERROR: secret token leaked\n".repeat(40) }],
+        isError: true,
+      });
+
+      // Zero files written before an actual flush.
+      assert.equal(existsSync(engine.store.refsDir), false);
+
+      // Downstream redaction hook masked the message before context projection.
+      const messages: TestMessage[] = [
+        makeUser("Check creds", 1),
+        makeAssistant("Reading creds.ts", 10),
+        makeToolResult("tc_secret", "read", redacted, 11, false),
+        makeToolResult("tc_err", "bash", "ERROR: secret token leaked\n".repeat(40), 12, true),
+        makeAssistant("Hot turn", 20),
+      ];
+
+      const folded = engine.forceBatchFold(messages, { contextWindow: 200_000 });
+      assert.equal(folded.didFlush, true);
+      assert.equal(folded.foldedCount, 1);
+      assert.deepEqual(readdirSync(engine.store.refsDir), ["obs_001.txt"]);
+
+      const onDisk = readFileSync(path.join(engine.store.refsDir, "obs_001.txt"), "utf8");
+      assert.match(onDisk, /\[REDACTED\]/);
+      assert.doesNotMatch(onDisk, /sk-live-secret-99999/);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces checkpoint sessionId equality and floors nextRefSeq from disk across branch switches", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-branch-restore-"));
+    try {
+      const engineA = new VirtualContextEngine({
+        sessionId: "session-alpha",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+      });
+
+      const payload1 = generateFileLines("branchA_file", 50, 80);
+      const msgsA: TestMessage[] = [
+        makeUser("Branch A", 1),
+        makeAssistant("Read A", 10),
+        makeToolResult("tc_a1", "read", payload1, 11),
+        makeAssistant("Hot", 20),
+      ];
+      engineA.recordAndWrapToolResult({
+        toolCallId: "tc_a1",
+        toolName: "read",
+        input: { path: "src/a.ts" },
+        content: [{ type: "text", text: payload1 }],
+        isError: false,
+      });
+      const foldA = engineA.forceBatchFold(msgsA, { contextWindow: 200_000 });
+      assert.equal(foldA.didFlush, true);
+      const ckptA = foldA.checkpoint!;
+
+      // 1. A forked session with a different sessionId must reject session-alpha's checkpoints.
+      const forkedEngine = new VirtualContextEngine({
+        sessionId: "session-fork",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+      });
+      assert.equal(forkedEngine.restoreFromCheckpoints([ckptA]), false);
+      assert.deepEqual(forkedEngine.getFoldedMap(), {});
+
+      // 2. Switching to an earlier branch of the SAME session with no checkpoint must NOT
+      // overwrite obs_001.txt on disk; new folds must start at obs_002!
+      const engineB = new VirtualContextEngine({
+        sessionId: "session-alpha",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+      });
+      assert.equal(engineB.restoreFromCheckpoints([]), false);
+
+      const payload2 = generateFileLines("branchB_file", 50, 80);
+      const msgsB: TestMessage[] = [
+        makeUser("Branch B", 1),
+        makeAssistant("Read B", 10),
+        makeToolResult("tc_b1", "read", payload2, 11),
+        makeAssistant("Hot", 20),
+      ];
+      engineB.recordAndWrapToolResult({
+        toolCallId: "tc_b1",
+        toolName: "read",
+        input: { path: "src/b.ts" },
+        content: [{ type: "text", text: payload2 }],
+        isError: false,
+      });
+      const foldB = engineB.forceBatchFold(msgsB, { contextWindow: 200_000 });
+      assert.equal(foldB.didFlush, true);
+      assert.match(
+        foldB.messages.find((m) => m.toolCallId === "tc_b1")!.content[0]!.text,
+        /^\[Paged out #obs_002 \| read src\/b\.ts \|/,
+      );
+
+      // Switching back to Branch A still reads original obs_001 content untouched!
+      assert.equal(engineA.store.readRef("obs_001").text, payload1);
+      assert.equal(engineB.store.readRef("obs_002").text, payload2);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("caps pageInAndPin output at maxReadRefBytes with pagination instructions", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-readcap-"));
+    try {
+      const engine = new VirtualContextEngine({
+        sessionId: "read-cap",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+        maxReadRefBytes: 400,
+      });
+
+      const bigPayload = generateFileLines("biglog", 40, 80);
+      const messages: TestMessage[] = [
+        makeUser("Inspect log", 1),
+        makeAssistant("Reading log", 10),
+        makeToolResult("tc_log", "read", bigPayload, 11),
+        makeAssistant("Hot", 20),
+      ];
+      engine.recordAndWrapToolResult({
+        toolCallId: "tc_log",
+        toolName: "read",
+        input: { path: "build.log" },
+        content: [{ type: "text", text: bigPayload }],
+        isError: false,
+      });
+      engine.forceBatchFold(messages, { contextWindow: 200_000 });
+
+      const firstPage = engine.pageInAndPin("obs_001");
+      assert.equal(firstPage.found, true);
+      assert.equal(firstPage.truncated, true);
+      assert.ok(firstPage.nextStartLine && firstPage.nextStartLine > 1);
+      assert.match(firstPage.text, /truncated at 400B/);
+      assert.match(firstPage.text, new RegExp(`startLine=${firstPage.nextStartLine}`));
+
+      const secondPage = engine.pageInAndPin("obs_001", firstPage.nextStartLine);
+      assert.equal(secondPage.found, true);
+      assert.match(secondPage.text, new RegExp(`biglog line ${firstPage.nextStartLine}:`));
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves mid-conversation system messages untouched and recovers toolCall metadata after reload", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-sys-recover-"));
+    try {
+      const engine = new VirtualContextEngine({
+        sessionId: "sys-recover",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+      });
+
+      const payload = generateFileLines("module", 50, 80);
+      const leadingSys = { role: "system", content: "Leading prompt" };
+      const midSys = { role: "system", content: "Mid-conversation tool delta" };
+      const messages: VctxMessageLike[] = [
+        leadingSys,
+        makeUser("Inspect", 1),
+        {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "tc_reloaded", name: "read", arguments: { path: "src/recovered.ts" } },
+          ],
+        },
+        makeToolResult("tc_reloaded", "read", payload, 11),
+        midSys,
+        makeAssistant("Hot turn", 20),
+      ];
+
+      // Notice recordAndWrapToolResult was NEVER called (simulating /reload before first flush).
+      const folded = engine.forceBatchFold(messages, {
+        contextWindow: 200_000,
+        systemPromptTokens: 2_000,
+      });
+      assert.equal(folded.didFlush, true);
+      assert.equal(folded.messages[0], leadingSys, "leading system message preserved by reference");
+      assert.equal(folded.messages[4], midSys, "mid-conversation system message preserved by reference");
+      const foldedTool = folded.messages[3] as TestMessage;
+      assert.match(foldedTool.content[0]!.text, /^\[Paged out #obs_001 \| read src\/recovered\.ts \|/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

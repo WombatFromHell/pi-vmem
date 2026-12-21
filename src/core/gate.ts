@@ -19,6 +19,7 @@ export const DEFAULT_ENGINE_SETTINGS: Omit<EngineConfig, "sessionId" | "storageR
   minFoldableTokens: 120,
   mode: "auto",
   enableHsaEmptyWrap: true,
+  maxReadRefBytes: 32_768,
 };
 
 const LOCAL_PROVIDER_NAMES = new Set([
@@ -46,6 +47,14 @@ const LOCAL_HOST_PATTERNS = [
   /^::1$/,
   /^\[::1\]$/,
   /\.local$/i,
+];
+
+const PRIVATE_NETWORK_HOST_PATTERNS = [
+  /^10(?:\.\d{1,3}){3}$/,
+  /^172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}$/,
+  /^192\.168(?:\.\d{1,3}){2}$/,
+  /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}$/,
+  /\.ts\.net$/i,
 ];
 
 const IMAGE_ESTIMATED_TOKENS = 1_200;
@@ -109,7 +118,11 @@ export function estimateMessagesTokens(messages: readonly VctxMessageLike[], cha
   return total;
 }
 
-export function isLocalProvider(provider?: string, baseUrl?: string): boolean {
+export function isLocalProvider(
+  provider?: string,
+  baseUrl?: string,
+  options: { hasModelCost?: boolean } = {},
+): boolean {
   if (provider) {
     const normalizedProvider = provider.trim().toLowerCase();
     if (LOCAL_PROVIDER_NAMES.has(normalizedProvider)) {
@@ -134,6 +147,14 @@ export function isLocalProvider(provider?: string, baseUrl?: string): boolean {
         if (LOCAL_HOST_PATTERNS.some((pattern) => pattern.test(hostname))) {
           return true;
         }
+        // Treat LAN / Tailscale endpoints as local fixed-KV rigs unless non-zero API
+        // billing rates indicate a proxied cloud gateway (e.g. internal LiteLLM).
+        if (
+          !options.hasModelCost &&
+          PRIVATE_NETWORK_HOST_PATTERNS.some((pattern) => pattern.test(hostname))
+        ) {
+          return true;
+        }
       } catch {
         if (/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])/i.test(trimmed)) {
           return true;
@@ -146,13 +167,17 @@ export function isLocalProvider(provider?: string, baseUrl?: string): boolean {
 }
 
 export function detectGateMode(
-  runtime: Pick<RuntimeContextInfo, "provider" | "baseUrl">,
+  runtime: Pick<RuntimeContextInfo, "provider" | "baseUrl" | "hasModelCost">,
   configuredMode: GateMode,
 ): ResolvedGateMode {
   if (configuredMode === "api" || configuredMode === "local") {
     return configuredMode;
   }
-  return isLocalProvider(runtime.provider, runtime.baseUrl) ? "local" : "api";
+  return isLocalProvider(runtime.provider, runtime.baseUrl, {
+    hasModelCost: runtime.hasModelCost,
+  })
+    ? "local"
+    : "api";
 }
 
 export type ApiGateConfig = Pick<
@@ -207,6 +232,22 @@ export function shouldFlushApi(
 
   // Enforce minBatchTokens BEFORE the 0.78 safety ceiling so hovering near the ceiling
   // never degenerates into 1-item-per-turn rolling cache thrashing.
+  // Imminent overflow (>= 95% of fixed KV window): bypass minBatchTokens so local rigs
+  // never hit hard KV overflow when only small cold payloads remain.
+  if (contextWindow > 0 && totalTokens >= contextWindow * 0.95) {
+    return {
+      shouldFlush: true,
+      mode: "local",
+      reason: "local_high_water",
+      coldTokensB,
+      suffixTokensS: 0,
+      totalTokens,
+      contextWindow,
+      expectedSavings: 0,
+      recomputePenalty: 0,
+    };
+  }
+
   if (coldTokensB < config.minBatchTokens) {
     return {
       shouldFlush: false,
@@ -274,6 +315,22 @@ export function shouldFlushLocal(
       shouldFlush: false,
       mode: "local",
       reason: "no_candidates",
+      coldTokensB,
+      suffixTokensS: 0,
+      totalTokens,
+      contextWindow,
+      expectedSavings: 0,
+      recomputePenalty: 0,
+    };
+  }
+
+  // Imminent overflow (>= 95% of fixed KV window): bypass minBatchTokens so local rigs
+  // never hit hard KV overflow when only small cold payloads remain.
+  if (contextWindow > 0 && totalTokens >= contextWindow * 0.95) {
+    return {
+      shouldFlush: true,
+      mode: "local",
+      reason: "local_high_water",
       coldTokensB,
       suffixTokensS: 0,
       totalTokens,

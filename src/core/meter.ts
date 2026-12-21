@@ -1,6 +1,5 @@
-import { appendFileSync, mkdirSync } from "node:fs";
-import path from "node:path";
 import { estimateTextTokens } from "./gate.ts";
+import { appendLineSafeNoFollow } from "./store.ts";
 import type { MeterSnapshotInput, MeterStats, MeterTurnRecord } from "./types.ts";
 
 const TRAILING_HISTORY_KEYS = new Set(["messages", "input", "contents"]);
@@ -50,6 +49,7 @@ export function computeCommonPrefixChars(a: string, b: string): number {
 
 export interface OwnCacheMeterOptions {
   metricsPath?: string;
+  safeRoot?: string;
   maxHistory?: number;
 }
 
@@ -59,6 +59,7 @@ export interface OwnCacheMeterOptions {
  */
 export class OwnCacheMeter {
   private readonly metricsPath?: string;
+  private readonly safeRoot?: string;
   private readonly maxHistory: number;
   private priorPrompts: string[] = [];
   private turnCount = 0;
@@ -75,7 +76,8 @@ export class OwnCacheMeter {
 
   constructor(options: OwnCacheMeterOptions = {}) {
     this.metricsPath = options.metricsPath;
-    this.maxHistory = options.maxHistory ?? 32;
+    this.safeRoot = options.safeRoot;
+    this.maxHistory = options.maxHistory ?? 8;
   }
 
   recordRequest(payload: unknown, snapshot: MeterSnapshotInput = {}): MeterTurnRecord {
@@ -140,8 +142,7 @@ export class OwnCacheMeter {
     };
 
     if (this.metricsPath) {
-      mkdirSync(path.dirname(this.metricsPath), { recursive: true });
-      appendFileSync(this.metricsPath, `${JSON.stringify(record)}\n`, "utf8");
+      appendLineSafeNoFollow(this.metricsPath, `${JSON.stringify(record)}\n`, this.safeRoot);
     }
 
     return record;
