@@ -1,5 +1,7 @@
 # pi-vctx
 
+[npm](https://www.npmjs.com/package/pi-vctx) · [Pi Catalog](https://pi.dev/packages/pi-vctx)
+
 ![pi-vctx: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](./pi-vctx.png)
 
 Cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent` with a standalone, Pi-agnostic TypeScript core (`src/core/`).
