@@ -1,6 +1,6 @@
 {
   "name": "pi-vctx",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "description": "Cache-safe Virtual Context Engine for @earendil-works/pi-coding-agent with standalone Pi-agnostic core.",
   "type": "module",
@@ -16,6 +16,10 @@
       "import": "./dist/src/core/index.js"
     }
   },
+  "files": [
+    "dist/src",
+    "src"
+  ],
   "pi": {
     "extensions": [
       "./src/index.ts"
@@ -24,6 +28,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "test": "node --test test/*.test.ts",
     "dev": "tsc --watch --noEmit",
     "bench:tier1": "node bench/tier1-replay.ts",
