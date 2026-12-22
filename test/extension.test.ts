@@ -913,3 +913,95 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
     }
   });
 });
+
+describe("economics survive a restart", () => {
+  const baseCheckpoint = {
+    version: 1,
+    nextRefSeq: 1,
+    foldedMap: {},
+    pinnedArtifacts: [],
+    refs: {},
+    toolCallToRef: {},
+    manifest: [],
+    flushCount: 0,
+    faultCount: 0,
+    tokensSavedTotal: 0,
+  };
+
+  const stallNotice = (h: ReturnType<typeof createMockHarness>): string | undefined =>
+    h.notifications.find((n) => n.message.includes("without shrinking the context"))?.message;
+
+  const preparation = (tokensBefore: number) => ({
+    firstKeptEntryId: "entry-keep",
+    messagesToSummarize: [{ role: "user", content: "summarize me" }],
+    turnPrefixMessages: [],
+    isSplitTurn: false,
+    tokensBefore,
+    fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+    settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+  });
+
+  const runStall = (economics?: Record<string, unknown>): string | undefined => {
+    const h = createMockHarness({
+      cwd: mkdtempSync(path.join(tmpdir(), "vctx-econ-")),
+      sessionId: "s-econ",
+      hasUI: true,
+      branchEntries: [
+        {
+          type: "custom",
+          customType: "vctx-checkpoint",
+          data: { ...baseCheckpoint, sessionId: "s-econ", ...(economics ? { economics } : {}) },
+        },
+      ],
+    });
+    h.emit("session_start", {});
+    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: preparation(100_000) });
+    return stallNotice(h);
+  };
+
+  it("carries the stall-guard counters across a restart", () => {
+    // Restored counters say one no-progress pass-through already happened, so the
+    // next one is the second and warns at "ran 3 times" — not "ran 2 times".
+    const restored = runStall({
+      observedCharsPerToken: 2.5,
+      lastPassedTokensBefore: 100_000,
+      compactionNoProgress: 1,
+      stallWarned: false,
+    });
+    assert.match(restored ?? "", /ran 3 times/);
+  });
+
+  it("behaves as before when the checkpoint has no economics", () => {
+    // No restored baseline, so the first pass-through only sets one and the second warns.
+    const h = createMockHarness({
+      cwd: mkdtempSync(path.join(tmpdir(), "vctx-econ-")),
+      sessionId: "s-fresh",
+      hasUI: true,
+      branchEntries: [
+        { type: "custom", customType: "vctx-checkpoint", data: { ...baseCheckpoint, sessionId: "s-fresh" } },
+      ],
+    });
+    h.emit("session_start", {});
+    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: preparation(100_000) });
+    assert.equal(stallNotice(h), undefined, "first pass-through only records the baseline");
+    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: preparation(100_000) });
+    assert.match(stallNotice(h) ?? "", /ran 2 times/);
+  });
+
+  it("writes economics into every checkpoint it appends", () => {
+    const h = createMockHarness({
+      cwd: mkdtempSync(path.join(tmpdir(), "vctx-econ-")),
+      sessionId: "s-write",
+      hasUI: true,
+      contextWindow: 40_000,
+    });
+    const { messages, toolEvents } = buildFlushMessages(14, 120);
+    for (const te of toolEvents) h.emit("tool_result", te);
+    h.setProjectionMessages(messages);
+    h.emit("session_before_compact", { reason: "threshold", willRetry: false });
+    const entry = h.appendedEntries.find((e) => e.customType === "vctx-checkpoint");
+    assert.ok(entry, "a checkpoint was appended");
+    assert.equal((entry!.data as { version: number }).version, 1, "engine fields preserved");
+    assert.ok((entry!.data as { economics: unknown }).economics, "economics attached");
+  });
+});

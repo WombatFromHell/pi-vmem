@@ -284,6 +284,34 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
   let compactionNoProgress = 0;
   let stallWarned = false;
 
+  // Economics travel inside the checkpoint entry so a restart keeps the calibration
+  // and the stall guard instead of forgetting them and re-learning from scratch.
+  const economicsSnapshot = () => ({
+    observedCharsPerToken,
+    lastPassedTokensBefore,
+    compactionNoProgress,
+    stallWarned,
+  });
+
+  const appendCheckpoint = (checkpoint: unknown): void => {
+    pi.appendEntry(CHECKPOINT_ENTRY_TYPE, {
+      ...(checkpoint as Record<string, unknown> | undefined),
+      economics: economicsSnapshot(),
+    });
+  };
+
+  const applyEconomics = (entry: unknown): void => {
+    const economics = (entry as { economics?: unknown } | undefined)?.economics;
+    if (!economics || typeof economics !== "object") return;
+    const e = economics as Record<string, unknown>;
+    if (typeof e.observedCharsPerToken === "number" && e.observedCharsPerToken > 0) {
+      observedCharsPerToken = e.observedCharsPerToken;
+    }
+    if (typeof e.compactionNoProgress === "number") compactionNoProgress = e.compactionNoProgress;
+    if (typeof e.stallWarned === "boolean") stallWarned = e.stallWarned;
+    if (typeof e.lastPassedTokensBefore === "number") lastPassedTokensBefore = e.lastPassedTokensBefore;
+  };
+
   const ensureEngine = (ctx: ExtensionContext): VirtualContextEngine => {
     const sessionId = ctx.sessionManager.getSessionId() || "default";
     if (!engine || engine.config.sessionId !== sessionId) {
@@ -345,6 +373,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       }
     }
     engine.restoreFromCheckpoints(checkpoints);
+    for (const entry of checkpoints) applyEconomics(entry);
     updateStatusBar(ctx);
   };
 
@@ -368,7 +397,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     });
 
     if (result.detectedFault) {
-      pi.appendEntry(CHECKPOINT_ENTRY_TYPE, active.exportCheckpoint());
+      appendCheckpoint(active.exportCheckpoint());
       updateStatusBar(ctx);
     }
 
@@ -408,7 +437,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
 
     if (projected.didFlush && projected.checkpoint) {
       pendingFlushForMeter = true;
-      pi.appendEntry(CHECKPOINT_ENTRY_TYPE, projected.checkpoint);
+      appendCheckpoint(projected.checkpoint);
       updateStatusBar(ctx);
       if (ctx.hasUI) {
         ctx.ui.notify(
@@ -525,7 +554,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     lastPassedTokensBefore = undefined;
     stallWarned = false;
     pendingFlushForMeter = true;
-    pi.appendEntry(CHECKPOINT_ENTRY_TYPE, folded.checkpoint);
+    appendCheckpoint(folded.checkpoint);
     updateStatusBar(ctx);
 
     if (ctx.hasUI) {
@@ -555,7 +584,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       const paged = active.pageInAndPin(params.id, params.startLine, params.endLine);
 
       if (paged.checkpoint) {
-        pi.appendEntry(CHECKPOINT_ENTRY_TYPE, paged.checkpoint);
+        appendCheckpoint(paged.checkpoint);
         updateStatusBar(ctx);
       }
 
@@ -627,7 +656,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
             return;
           }
           pendingFlushForMeter = true;
-          pi.appendEntry(CHECKPOINT_ENTRY_TYPE, folded.checkpoint);
+          appendCheckpoint(folded.checkpoint);
           updateStatusBar(ctx);
           ctx.ui.notify(
             `pi-vctx flushed ${folded.foldedCount} tool result(s), reclaiming ~${folded.reclaimedTokens.toLocaleString()} tokens.`,
@@ -650,7 +679,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
           }
           const removed = active.unpinArtifact(arg);
           if (removed) {
-            pi.appendEntry(CHECKPOINT_ENTRY_TYPE, active.exportCheckpoint());
+            appendCheckpoint(active.exportCheckpoint());
             updateStatusBar(ctx);
             ctx.ui.notify(`Unpinned ${arg}.`, "info");
           } else {
