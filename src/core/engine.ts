@@ -346,10 +346,12 @@ export class VirtualContextEngine {
     let didFlush = false;
     let foldedInBatch = 0;
     let reclaimedTokens = 0;
+    const foldedRefs: RefRecord[] = [];
 
     if (gateDecision.shouldFlush && analysis.candidates.length > 0) {
       for (const candidate of analysis.candidates) {
         const ref = this.persistCandidateRef(candidate);
+        foldedRefs.push(ref);
         this.foldedMap[candidate.toolCallId] = ref.handle;
         this.updateManifestStatus(ref.refId, "folded");
         reclaimedTokens += candidate.savingsTokens;
@@ -368,6 +370,7 @@ export class VirtualContextEngine {
       didModify: applied.didModify,
       foldedInBatch,
       reclaimedTokens,
+      foldedRefs,
       gateDecision,
       checkpoint: didFlush ? this.exportCheckpoint() : undefined,
     };
@@ -485,10 +488,12 @@ export class VirtualContextEngine {
     const { candidates } = this.analyzeColdCandidates(messages, runtimeInfo);
     let foldedCount = 0;
     let reclaimedTokens = 0;
+    const foldedRefs: RefRecord[] = [];
 
     if (candidates.length > 0) {
       for (const candidate of candidates) {
         const ref = this.persistCandidateRef(candidate);
+        foldedRefs.push(ref);
         this.foldedMap[candidate.toolCallId] = ref.handle;
         this.updateManifestStatus(ref.refId, "folded");
         reclaimedTokens += candidate.savingsTokens;
@@ -504,6 +509,7 @@ export class VirtualContextEngine {
       didFlush: foldedCount > 0,
       foldedCount,
       reclaimedTokens,
+      foldedRefs,
       checkpoint: foldedCount > 0 ? this.exportCheckpoint() : undefined,
     };
   }
@@ -666,6 +672,7 @@ export class VirtualContextEngine {
       foldable: true,
       createdAt: timestamp,
       handle,
+      contentSha256: written.sha256,
     };
 
     this.refs[refId] = record;

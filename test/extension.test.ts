@@ -38,6 +38,8 @@ interface MockHarnessOptions {
   branchEntries?: Array<{ type: string; customType?: string; data?: unknown }>;
   projectionMessages?: Array<Record<string, unknown>>;
   activeTools?: string[];
+  /** Entry types whose appendEntry throws, to prove the journal fails open. */
+  failAppends?: string[];
 }
 
 function createMockHarness(options: MockHarnessOptions) {
@@ -57,6 +59,7 @@ function createMockHarness(options: MockHarnessOptions) {
       handlers.set(event, handler);
     },
     appendEntry(customType: string, data: unknown) {
+      if (options.failAppends?.includes(customType)) throw new Error(`simulated append failure: ${customType}`);
       appendedEntries.push({ customType, data });
     },
     getSettings() {
@@ -147,6 +150,9 @@ function createMockHarness(options: MockHarnessOptions) {
     appendedEntries,
   };
 }
+
+const checkpointCount = (h: { appendedEntries: Array<{ customType: string }> }): number =>
+  h.appendedEntries.filter((e) => e.customType === "vctx-checkpoint").length;
 
 function buildFlushMessages(turns: number, linesPerTool: number) {
   const messages: Array<Record<string, unknown>> = [
@@ -291,7 +297,7 @@ describe("automatic flush notifications and context_with_system", () => {
         | undefined;
       assert.ok(projected, "expected flush to still occur in headless mode");
       assert.equal(harness.notifications.length, 0);
-      assert.equal(harness.appendedEntries.length, 1);
+      assert.equal(checkpointCount(harness), 1);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -366,7 +372,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.equal(res!.compaction!.tokensBefore, 120_000, "reports Pi's measured count");
       assert.ok(String(res!.compaction!.summary).includes("fix the compaction deadlock"));
       assert.equal((res!.compaction!.details as { compactor: string }).compactor, "pi-vctx");
-      assert.equal(harness.appendedEntries.length, 0, "no checkpoint entry on the pass-through path");
+      assert.equal(checkpointCount(harness), 0, "no checkpoint entry on the pass-through path");
 
       // delegate mode reproduces Pi's own compaction byte-for-byte
       withEnv({ VCTX_COMPACTION: "delegate" }, () => {
@@ -445,7 +451,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
         willRetry: false,
       }) as { cancel: boolean } | undefined;
       assert.deepEqual(resB, { cancel: true });
-      assert.equal(harness.appendedEntries.length, 1);
+      assert.equal(checkpointCount(harness), 1);
 
       // Second threshold compaction with nothing left to fold: vctx must NOT cancel on its
       // own estimate. Cancelling here with zero folds is what used to wedge the session.
@@ -466,7 +472,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       }) as { cancel?: boolean; compaction?: { firstKeptEntryId: string } } | undefined;
       assert.equal(resA?.cancel, undefined, "never cancels on vctx's own estimate");
       assert.equal(resA?.compaction?.firstKeptEntryId, "entry-keep", "hands Pi its own cut back");
-      assert.equal(harness.appendedEntries.length, 1);
+      assert.equal(checkpointCount(harness), 1, "no checkpoint appended for a summary");
       // Case C: fresh harness with tiny cold batch below minBatch -> falls back to Pi compaction.
       const harnessC = createMockHarness({
         cwd: tempDir,
@@ -1003,5 +1009,81 @@ describe("economics survive a restart", () => {
     assert.ok(entry, "a checkpoint was appended");
     assert.equal((entry!.data as { version: number }).version, 1, "engine fields preserved");
     assert.ok((entry!.data as { economics: unknown }).economics, "economics attached");
+  });
+});
+
+describe("decision journal", () => {
+  const prep = (tokensBefore: number) => ({
+    firstKeptEntryId: "entry-keep",
+    messagesToSummarize: [{ role: "user", content: "summarize me" }],
+    turnPrefixMessages: [],
+    isSplitTurn: false,
+    tokensBefore,
+    fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+    settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+  });
+
+  it("records one compact entry per compaction decision", () => {
+    const h = createMockHarness({
+      cwd: mkdtempSync(path.join(tmpdir(), "vctx-journal-")),
+      sessionId: "s-journal",
+      hasUI: true,
+    });
+    h.emit("session_start", {});
+    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: prep(120_000) });
+
+    const entries = h.appendedEntries.filter((e) => e.customType === "vctx-journal");
+    assert.equal(entries.length, 1, "exactly one journal entry");
+    const data = entries[0]!.data as Record<string, unknown>;
+    assert.equal(data.kind, "compact");
+    assert.equal(data.compactor, "pi-vctx");
+    assert.equal(data.reason, "threshold");
+    assert.equal(data.tokensBefore, 120_000);
+    assert.ok((data.summaryChars as number) > 0, "summary was written");
+  });
+
+  it("records the fold with per-artifact hashes", () => {
+    const h = createMockHarness({
+      cwd: mkdtempSync(path.join(tmpdir(), "vctx-journal-")),
+      sessionId: "s-journal-fold",
+      hasUI: true,
+      contextWindow: 40_000,
+    });
+    const { messages, toolEvents } = buildFlushMessages(14, 120);
+    for (const te of toolEvents) h.emit("tool_result", te);
+    h.setProjectionMessages(messages);
+    h.emit("context_with_system", { messages });
+
+    const folds = h.appendedEntries
+      .filter((e) => e.customType === "vctx-journal")
+      .map((e) => e.data as { kind: string; artifacts: Array<{ sha256?: string; bytes: number }> });
+    const fold = folds.find((f) => f.kind === "fold");
+    assert.ok(fold, "a fold was journalled");
+    assert.ok(fold!.artifacts.length > 0);
+    for (const artifact of fold!.artifacts) {
+      assert.match(artifact.sha256 ?? "", /^[0-9a-f]{64}$/, "content hash present");
+      assert.ok(artifact.bytes > 0);
+    }
+  });
+  it("fails open when the journal cannot be written", () => {
+    const h = createMockHarness({
+      cwd: mkdtempSync(path.join(tmpdir(), "vctx-journal-")),
+      sessionId: "s-journal-fail",
+      hasUI: false,
+      contextWindow: 40_000,
+      failAppends: ["vctx-journal"],
+    });
+    const { messages, toolEvents } = buildFlushMessages(14, 120);
+    for (const te of toolEvents) h.emit("tool_result", te);
+    h.setProjectionMessages(messages);
+
+    const projected = h.emit("context_with_system", { messages }) as { messages: unknown[] } | undefined;
+    assert.ok(projected, "projection survives a journal failure");
+    assert.ok((projected!.messages as unknown[]).length > 0);
+    assert.equal(
+      h.appendedEntries.filter((e) => e.customType === "vctx-checkpoint").length,
+      1,
+      "the checkpoint still lands",
+    );
   });
 });

@@ -396,6 +396,7 @@ export interface StoredRefWriteResult {
   filePath: string;
   lines: number;
   bytes: number;
+  sha256: string;
 }
 
 export interface StoredRefReadResult {
@@ -505,6 +506,9 @@ export class VirtualContextStore {
       filePath: targetPath,
       lines: countLines(content),
       bytes: Buffer.byteLength(content, "utf8"),
+      // Hashed here because the content is already in memory; the journal uses it
+      // to show a folded artifact still matches what was archived.
+      sha256: createHash("sha256").update(content, "utf8").digest("hex"),
     };
   }
 

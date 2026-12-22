@@ -75,6 +75,7 @@ export interface RefRecord {
   foldable: boolean;
   createdAt: string;
   handle: string;
+  contentSha256?: string;
 }
 
 export type ManifestStatus = "resident" | "folded" | "pinned" | "error";
@@ -175,6 +176,7 @@ export interface ProjectMessagesResult<TMessage extends VctxMessageLike> {
   foldedInBatch: number;
   reclaimedTokens: number;
   gateDecision: GateDecision;
+  foldedRefs: RefRecord[];
   checkpoint?: EngineCheckpoint;
 }
 
@@ -191,6 +193,7 @@ export interface ForceBatchFoldResult<TMessage extends VctxMessageLike> {
   didFlush: boolean;
   foldedCount: number;
   reclaimedTokens: number;
+  foldedRefs: RefRecord[];
   checkpoint?: EngineCheckpoint;
 }
 

@@ -293,6 +293,38 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     stallWarned,
   });
 
+  // One entry per decision, so "did vctx fold, and what did it cost" is readable
+  // from the session log. Never throws into the request path.
+  const JOURNAL_ENTRY_TYPE = "vctx-journal";
+  const journal = (entry: Record<string, unknown>): void => {
+    try {
+      pi.appendEntry(JOURNAL_ENTRY_TYPE, entry);
+    } catch (error) {
+      console.error(`[pi-vctx] journal write failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const journalFold = (
+    source: string,
+    refs: readonly { refId: string; artifactKey: string; contentSha256?: string; bytes: number; lines: number }[],
+    reclaimedTokens: number,
+    reason: string,
+  ): void => {
+    journal({
+      kind: "fold",
+      source,
+      reason,
+      reclaimedTokens,
+      artifacts: refs.map((ref) => ({
+        refId: ref.refId,
+        artifactKey: ref.artifactKey,
+        sha256: ref.contentSha256,
+        bytes: ref.bytes,
+        lines: ref.lines,
+      })),
+    });
+  };
+
   const appendCheckpoint = (checkpoint: unknown): void => {
     pi.appendEntry(CHECKPOINT_ENTRY_TYPE, {
       ...(checkpoint as Record<string, unknown> | undefined),
@@ -435,6 +467,10 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       runtimeInfo.toolTokens ?? 0,
     );
 
+    if (projected.didFlush) {
+      journalFold("projection", projected.foldedRefs, projected.reclaimedTokens, projected.gateDecision.reason);
+    }
+
     if (projected.didFlush && projected.checkpoint) {
       pendingFlushForMeter = true;
       appendCheckpoint(projected.checkpoint);
@@ -541,7 +577,16 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
           );
         }
       }
-      return deterministicCompaction(event, vctxConfig(), observedCharsPerToken);
+      const result = deterministicCompaction(event, vctxConfig(), observedCharsPerToken);
+      journal({
+        kind: "compact",
+        reason: event.reason,
+        willRetry: event.willRetry,
+        tokensBefore: event.preparation?.tokensBefore,
+        summaryChars: result?.compaction.summary.length ?? 0,
+        compactor: result ? "pi-vctx" : "pi-default",
+      });
+      return result;
     }
 
     // One atomic batch fold frees real headroom below Pi's count.
@@ -549,6 +594,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     if (!folded.didFlush || !folded.checkpoint) {
       return undefined;
     }
+    journalFold("emergency", folded.foldedRefs, folded.reclaimedTokens, "emergency_fold");
 
     compactionNoProgress = 0;
     lastPassedTokensBefore = undefined;
