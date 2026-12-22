@@ -1,0 +1,8 @@
+# Single package, no workspace projects: this file carries pnpm settings only
+# (pnpm 11+ reads configuration here, not from .npmrc, which is auth/registry only).
+
+# Supply-chain default is to block dependency lifecycle scripts; declare the one
+# transitive dep that has any. protobufjs' postinstall only prints an advisory
+# notice — nothing at runtime depends on it — so it stays blocked.
+allowBuilds:
+  protobufjs: false
