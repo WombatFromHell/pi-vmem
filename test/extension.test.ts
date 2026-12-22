@@ -428,11 +428,23 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
 
       // Second threshold compaction with nothing left to fold: vctx must NOT cancel on its
       // own estimate. Cancelling here with zero folds is what used to wedge the session.
+      // A preparation is supplied so this proves the no-cancel invariant on the real path,
+      // not just the "nothing to summarize" bail-out.
       const resA = harness.emit("session_before_compact", {
         reason: "threshold",
         willRetry: false,
-      }) as { cancel: boolean } | undefined;
-      assert.equal(resA, undefined);
+        preparation: {
+          firstKeptEntryId: "entry-keep",
+          messagesToSummarize: [{ role: "user", content: "nothing foldable left" }],
+          turnPrefixMessages: [],
+          isSplitTurn: false,
+          tokensBefore: 120_000,
+          fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+          settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+        },
+      }) as { cancel?: boolean; compaction?: { firstKeptEntryId: string } } | undefined;
+      assert.equal(resA?.cancel, undefined, "never cancels on vctx's own estimate");
+      assert.equal(resA?.compaction?.firstKeptEntryId, "entry-keep", "hands Pi its own cut back");
       assert.equal(harness.appendedEntries.length, 1);
       // Case C: fresh harness with tiny cold batch below minBatch -> falls back to Pi compaction.
       const harnessC = createMockHarness({

@@ -150,3 +150,31 @@ pi -e /path/to/pi-vctx/src/index.ts
 ## License
 
 [MIT](./LICENSE) © 2026 nethangabrielb
+
+
+## Configuration
+
+`~/.pi/agent/pi-vctx-config.json` (override the path with `VCTX_CONFIG_PATH`). Environment
+variables win over the file, the file wins over defaults; unknown keys are ignored and a missing
+or unparseable file falls back to defaults with one warning.
+
+| key | env | default | meaning |
+|---|---|---|---|
+| `mode` | `VCTX_MODE` | `auto` | gate mode: `auto`, `api`, `local` |
+| `contextWindow` | `VCTX_CONTEXT_WINDOW` | model's | caps the effective window |
+| `hotWindowTurns` | `VCTX_HOT_WINDOW` | `8` | protected recent turns |
+| `minBatchTokens` | `VCTX_MIN_BATCH_TOKENS` | `20000` | smallest fold worth its invalidation |
+| `localHighWaterRatio` | `VCTX_LOCAL_HIGH_WATER` | `0.65` | local-mode gate |
+| `cachePriceRatio` | `VCTX_CACHE_PRICE_RATIO` | derived | read/write cache price ratio |
+| `retentionDays` | `VCTX_RETENTION_DAYS` | `7` | artifact retention |
+| `skipCustomTypes` | `VCTX_SKIP_CUSTOM_TYPES` | `[]` | customTypes excluded from summaries |
+| `compaction.enabled` | `VCTX_INTERCEPT_COMPACT` | `true` | master switch |
+| `compaction.mode` | `VCTX_COMPACTION` | `vctx` | `vctx` = deterministic summary, `delegate` = Pi's own |
+
+## Compaction
+
+Folding stays the first line: cold tool results become `obs_` handles the model can restore with
+`read_ref`. When folding cannot clear the ceiling, vctx writes a deterministic summary instead of
+calling a model — Pi's own cut (`firstKeptEntryId`) and token count, a size-relative budget, and
+sections ranked so errors and edits outrank narration. It never cancels compaction; every failure
+path falls through to Pi's own.
