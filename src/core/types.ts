@@ -113,6 +113,7 @@ export interface EngineCheckpoint extends FoldedState {
   tokensSavedTotal: number;
   /** Measured request horizon, so a restart keeps what the session already showed. */
   horizon?: { intervals: number[]; sinceBoundary: number; window: number };
+  cacheDebt?: { tokens: number };
   requestsSinceFlush?: number;
   userMessageCount?: number;
 }

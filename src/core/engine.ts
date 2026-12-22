@@ -4,6 +4,7 @@ import {
   estimateTextTokens,
   evaluateGate,
 } from "./gate.ts";
+import { CacheDebt } from "./debt.ts";
 import { HorizonTracker } from "./horizon.ts";
 import { applyHsaEmptyWrapper } from "./hsa.ts";
 import {
@@ -224,6 +225,7 @@ export class VirtualContextEngine {
   private toolCallMeta: Record<string, ToolCallMeta> = {};
   private manifest: ManifestEntry[] = [];
   private readonly horizon = new HorizonTracker();
+  private readonly debt = new CacheDebt();
   // No compaction yet is "long cooled down", so the first eligible request is not blocked.
   private requestsSinceFlush = Number.POSITIVE_INFINITY;
   private userMessageCount = 0;
@@ -360,7 +362,15 @@ export class VirtualContextEngine {
     const coolingDown =
       this.requestsSinceFlush < this.config.minimumRequestsSinceCompaction && !atForcedCeiling;
 
-    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && !coolingDown) {
+    // A request that reads the folded prefix instead of rewriting it pays the last fold down.
+    this.debt.repay(gateDecision.suffixTokensS * (1 - this.config.cachePriceRatio));
+
+    const debtBlocks =
+      this.debt.outstanding > 0 &&
+      gateDecision.expectedSavings < this.debt.outstanding &&
+      !atForcedCeiling;
+
+    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && !coolingDown && !debtBlocks) {
       for (const candidate of analysis.candidates) {
         const ref = this.persistCandidateRef(candidate);
         foldedRefs.push(ref);
@@ -372,6 +382,7 @@ export class VirtualContextEngine {
       this.flushCount += 1;
       this.tokensSavedTotal += reclaimedTokens;
       this.requestsSinceFlush = 0;
+      this.debt.accrue(analysis.totalTokens - reclaimedTokens, this.config.cachePriceRatio);
       didFlush = true;
     }
 
@@ -590,6 +601,7 @@ export class VirtualContextEngine {
       faultCount: this.faultCount,
       tokensSavedTotal: this.tokensSavedTotal,
       horizon: this.horizon.snapshot(),
+      cacheDebt: this.debt.snapshot(),
       requestsSinceFlush: this.requestsSinceFlush,
       userMessageCount: this.userMessageCount,
     };
@@ -623,6 +635,7 @@ export class VirtualContextEngine {
     if (latest.horizon) {
       this.horizon.restore(latest.horizon);
     }
+    this.debt.restore(latest.cacheDebt);
     if (typeof latest.requestsSinceFlush === "number") {
       this.requestsSinceFlush = latest.requestsSinceFlush;
     }

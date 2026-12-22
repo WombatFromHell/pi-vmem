@@ -1016,6 +1016,22 @@ describe("cadence", () => {
     }
   });
 
+  it("makes the next fold repay what the last one cost", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-debt-"));
+    try {
+      const engine = coldEngine("debt", tempDir, { minimumRequestsSinceCompaction: 1 });
+      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold pays no debt");
+
+      // A single cold result is far cheaper to fold than the debt the last fold wrote.
+      const small = [makeUser("tiny task", 1), makeAssistant("read", 10), makeToolResult("tc_small", "read", generateFileLines("small", 4, 80), 11)];
+      for (let i = 0; i < 3; i++) {
+        assert.equal(engine.projectMessages(small, runtime).didFlush, false, "debt blocks a batch that cannot repay it");
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the measured horizon across a restart", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-horizon-persist-"));
     try {
