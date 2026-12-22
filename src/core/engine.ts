@@ -319,6 +319,9 @@ export class VirtualContextEngine {
     };
   }
 
+  // shortcut: this reads Pi's message objects positionally (role/content/toolCallId), so a Pi
+  // release that changes message shape or collapses system messages would need a re-check;
+  // 1.5.0's restoreSystemMessages keeps history stable today.
   projectMessages<TMessage extends VctxMessageLike>(
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,

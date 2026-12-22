@@ -16,3 +16,9 @@
 5. **Pi-agnostic core:** `src/core/*` must have zero imports from `@earendil-works/pi-*` or Pi-specific packages.
 6. **Never cancel compaction on vctx's own estimate, never delegate to the LLM:** `session_before_compact` may cancel only when Pi's measured `preparation.tokensBefore`, minus `0.8 *` reclaimable tokens, lands under the `0.92` ceiling, and `reason: "manual"` / `willRetry` never cancel. Every other case returns a vctx-owned deterministic compaction (`details.compactor: "pi-vctx"`) built on Pi's own `firstKeptEntryId` and measured `tokensBefore` — no reason (`manual`, `threshold`, `overflow`) falls through to Pi's LLM summarizer unless vctx genuinely cannot build a summary (delegate mode, no `firstKeptEntryId`, empty result), in which case it returns `undefined`, never `cancel`. Mixing a measured count with a `chars/token` estimate is what wedged sessions into permanent cancelled compactions.
 7. **Count billed tokens, not just prompt tokens:** the effective context estimate includes tool-definition tokens (`RuntimeContextInfo.toolTokens`), which the provider bills but the system prompt does not carry.
+8. **Cadence is measured, not guessed:** the fold gate uses a horizon learned from observed request
+   intervals between task boundaries (`src/core/horizon.ts`, `2x` before the first fold), a
+   `minimumRequestsSinceCompaction` cooldown, and carried cache debt (`src/core/debt.ts`) that the
+   next fold must repay. Only an imminent ceiling or an emergency compaction overrides them.
+9. **No model call outside the foreground turn:** folding, compaction and summarisation are
+   deterministic. `test/no-model-calls.test.ts` fails the build if a model call appears off-turn.

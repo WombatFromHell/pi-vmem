@@ -66,6 +66,8 @@ bench/
 | --- | --- | --- |
 | `VCTX_HOT_WINDOW` | `8` (max `30%` of window) | Trailing assistant turns kept hot; bounded by `30%` of effective window (`15%` during forced ceiling/local flushes, always keeping at least `2` turns) |
 | `VCTX_MIN_BATCH_TOKENS` | adaptive (`35%` of window, `[4000, 20000]`) | Minimum eligible cold tokens `B` before flushing |
+| `VCTX_MIN_REQUESTS_BETWEEN` | `2` | Minimum model requests between folds; an imminent ceiling or an emergency compaction ignores it |
+| `VCTX_FIRST_FOLD_SCALE` | `2` | Multiplier on the measured request horizon before the first fold (no cache debt yet) |
 | `VCTX_CONTEXT_WINDOW` | `model.contextWindow - compaction.reserveTokens` | Optional effective context budget cap (tokens); auto-derived from active model and Pi compaction settings when unset |
 | `VCTX_CACHE_PRICE_RATIO` | model-derived (fallback `0.1`) | Prefix cache read price ratio `c` (API mode); auto-derived from `model.cost.cacheRead / model.cost.input` when unset (`w` also auto-derived from `model.cost.cacheWrite`) |
 | `VCTX_ESTIMATED_REMAINING_TURNS` | `12` | Remaining turn horizon `R_est` (API mode) |
@@ -164,6 +166,8 @@ or unparseable file falls back to defaults with one warning.
 | `contextWindow` | `VCTX_CONTEXT_WINDOW` | model's | caps the effective window |
 | `hotWindowTurns` | `VCTX_HOT_WINDOW` | `8` | protected recent turns |
 | `minBatchTokens` | `VCTX_MIN_BATCH_TOKENS` | `20000` | smallest fold worth its invalidation |
+| `minimumRequestsSinceCompaction` | `VCTX_MIN_REQUESTS_BETWEEN` | `2` | requests between folds |
+| `firstCompactionRequestScale` | `VCTX_FIRST_FOLD_SCALE` | `2` | horizon multiplier before the first fold |
 | `localHighWaterRatio` | `VCTX_LOCAL_HIGH_WATER` | `0.65` | local-mode gate |
 | `cachePriceRatio` | `VCTX_CACHE_PRICE_RATIO` | derived | read/write cache price ratio |
 | `retentionDays` | `VCTX_RETENTION_DAYS` | `7` | artifact retention |
