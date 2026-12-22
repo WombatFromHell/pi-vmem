@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  CompactionResult,
+  ExtensionAPI,
+  ExtensionContext,
+  SessionBeforeCompactEvent,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
   hasExplicitOverride,
@@ -22,6 +27,8 @@ import {
   type RuntimeContextInfo,
   type VctxMessageLike,
 } from "./core/index.ts";
+import { buildDeterministicSummary, summaryBudgetChars } from "./core/compaction-summary.ts";
+import { calibrateCharsPerToken, estimateMessageContentChars } from "./core/token-estimate.ts";
 
 const CHECKPOINT_ENTRY_TYPE = "vctx-checkpoint";
 const STATUS_KEY = "vctx";
@@ -213,6 +220,57 @@ export function formatAutoFlushNotification(
 ): string {
   const itemLabel = foldedInBatch === 1 ? "tool result" : "tool results";
   return `⚡ pi-vctx folded ${foldedInBatch} ${itemLabel} (~${reclaimedTokens.toLocaleString()} tokens reclaimed, ${formatFlushReason(reason)})`;
+}
+
+/**
+ * Folding could not clear the ceiling, so Pi would compact. Hand it a
+ * deterministic summary instead of an LLM round-trip: same cut
+ * (`preparation.firstKeptEntryId`), no model call, byte-stable output.
+ * Every failure path returns undefined so Pi's own compaction still runs.
+ */
+function deterministicCompaction(
+  event: SessionBeforeCompactEvent,
+  config: ReturnType<typeof resolveVctxConfig>,
+  fallbackCharsPerToken: number | undefined,
+): { compaction: CompactionResult } | undefined {
+  if (config.compaction.mode === "delegate") return undefined;
+  const preparation = event.preparation;
+  if (!preparation?.firstKeptEntryId) return undefined;
+
+  // Calibrate from what Pi just measured, so the budget is in real tokens.
+  const sourceChars =
+    preparation.messagesToSummarize.reduce(
+      (sum, m) => sum + estimateMessageContentChars((m as { content?: unknown }).content),
+      0,
+    ) +
+    (preparation.previousSummary?.length ?? 0);
+  const calibration = calibrateCharsPerToken(sourceChars, preparation.tokensBefore);
+  const charsPerToken = calibration.mode === "calibrated" ? calibration.charsPerToken : (fallbackCharsPerToken ?? 4);
+
+  const summary = buildDeterministicSummary({
+    messagesToSummarize: preparation.messagesToSummarize as VctxMessageLike[],
+    turnPrefixMessages: preparation.turnPrefixMessages as VctxMessageLike[],
+    isSplitTurn: preparation.isSplitTurn,
+    previousSummary: preparation.previousSummary,
+    fileOps: preparation.fileOps,
+    charsPerToken,
+    skipCustomTypes: config.skipCustomTypes,
+    maxChars: summaryBudgetChars(preparation.messagesToSummarize.length, charsPerToken),
+  });
+  if (!summary.trim()) return undefined;
+
+  return {
+    compaction: {
+      summary,
+      firstKeptEntryId: preparation.firstKeptEntryId,
+      tokensBefore: preparation.tokensBefore,
+      details: {
+        compactor: "pi-vctx",
+        charsPerToken: calibration,
+        summarizedMessages: preparation.messagesToSummarize.length,
+      },
+    },
+  };
 }
 
 export default function piVctxExtension(pi: ExtensionAPI): void {
@@ -455,7 +513,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
           );
         }
       }
-      return undefined;
+      return deterministicCompaction(event, vctxConfig(), observedCharsPerToken);
     }
 
     // One atomic batch fold frees real headroom below Pi's count.

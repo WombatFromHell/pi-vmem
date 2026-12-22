@@ -336,6 +336,56 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
     }
   });
 
+  it("returns a deterministic compaction when folding cannot clear the ceiling", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-det-compact-"));
+    try {
+      const harness = createMockHarness({ cwd: tempDir, sessionId: "det-compact", hasUI: false, contextWindow: 40_000 });
+      const preparation = {
+        firstKeptEntryId: "entry-keep-1",
+        messagesToSummarize: [
+          { role: "user", content: "fix the compaction deadlock" },
+          { role: "assistant", content: "changed the gate math" },
+        ],
+        turnPrefixMessages: [],
+        isSplitTurn: false,
+        tokensBefore: 120_000,
+        previousSummary: "prior summary",
+        fileOps: { read: new Set(["src/core/gate.ts"]), written: new Set(), edited: new Set() },
+        settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+      };
+
+      const res = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation,
+      }) as { compaction?: Record<string, unknown>; cancel?: boolean } | undefined;
+
+      assert.ok(res?.compaction, "expected a deterministic compaction");
+      assert.equal(res!.cancel, undefined, "must not cancel");
+      assert.equal(res!.compaction!.firstKeptEntryId, "entry-keep-1", "keeps Pi's cut");
+      assert.equal(res!.compaction!.tokensBefore, 120_000, "reports Pi's measured count");
+      assert.ok(String(res!.compaction!.summary).includes("fix the compaction deadlock"));
+      assert.equal((res!.compaction!.details as { compactor: string }).compactor, "pi-vctx");
+      assert.equal(harness.appendedEntries.length, 0, "no checkpoint entry on the pass-through path");
+
+      // delegate mode reproduces Pi's own compaction byte-for-byte
+      withEnv({ VCTX_COMPACTION: "delegate" }, () => {
+        assert.equal(
+          harness.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation }),
+          undefined,
+        );
+      });
+
+      // no preparation -> nothing to summarize, Pi handles it
+      assert.equal(
+        harness.emit("session_before_compact", { reason: "threshold", willRetry: false }),
+        undefined,
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("handles session_before_compact Cases A, B, C, manual/retry passthrough, and VCTX_INTERCEPT_COMPACT=0", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-compact-"));
     try {
