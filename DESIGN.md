@@ -234,7 +234,7 @@ The full list is in [AGENTS.md](./AGENTS.md); these are the ones the code is sha
 
 ## 8. Testing
 
-`npm test` runs `node --test test/*.test.ts` (99 tests). What each layer proves:
+`pnpm test` runs `node --test test/*.test.ts` (99 tests). What each layer proves:
 
 | test                         | proves                                                                     |
 | ---------------------------- | -------------------------------------------------------------------------- |
@@ -249,5 +249,5 @@ The full list is in [AGENTS.md](./AGENTS.md); these are the ones the code is sha
 | `no-model-calls.test.ts`     | no off-turn model call anywhere in the tree                                |
 | `extension.test.ts`          | the Pi adapter's hook wiring                                               |
 
-Benchmarks: `npm run bench:tier1` replays recorded sessions offline; `bench/tier2-live-ab.ts` runs
+Benchmarks: `pnpm run bench:tier1` replays recorded sessions offline; `bench/tier2-live-ab.ts` runs
 paired live A/B against vanilla Pi.

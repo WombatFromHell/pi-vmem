@@ -66,7 +66,7 @@ To complement the offline replays (Tier 1) and the `40k`-capped synthetic gauntl
 
 ```bash
 # Tier 1: offline replay on synthetic traces
-npm run bench:tier1
+pnpm run bench:tier1
 
 # Tier 1: offline replay on anonymized real Pi sessions
 node bench/tier1-replay.ts --sessions ~/.pi/agent/sessions --limit 6 --min-turns 15 --min-tokens 40000 --no-synthetic

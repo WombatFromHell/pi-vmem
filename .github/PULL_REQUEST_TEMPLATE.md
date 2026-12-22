@@ -14,6 +14,6 @@
 
 ## Verification
 
-- [ ] `npm run typecheck`
-- [ ] `npm test`
-- [ ] `npm run build`
+- [ ] `pnpm run lint`
+- [ ] `pnpm test`
+- [ ] `pnpm run build`

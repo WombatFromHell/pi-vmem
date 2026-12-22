@@ -2,10 +2,12 @@
 
 ## Commands
 
-- `npm run typecheck`: strict TypeScript check (`tsc --noEmit`)
-- `npm test`: run unit test suite (`node --test test/*.test.ts`, requires Node >=22.19)
-- `npm run build`: emit JS + `.d.ts` into `dist/`
-- `npm run bench:tier1`: offline own-cache economics replay (`bench/tier1-replay.ts`)
+- Package manager: **pnpm 12** (pinned by `packageManager`; settings live in `pnpm-workspace.yaml`, not `.npmrc`)
+- `pnpm run lint`: mermaid syntax, prettier check, and strict TypeScript check (`tsc --noEmit`)
+- `pnpm run format`: prettier `--write` over all markdown
+- `pnpm test`: run unit test suite (`node --test test/*.test.ts`, requires Node >=22.19)
+- `pnpm run build`: emit JS + `.d.ts` into `dist/`
+- `pnpm run bench:tier1`: offline own-cache economics replay (`bench/tier1-replay.ts`)
 
 ## Non-Negotiable Invariants
 

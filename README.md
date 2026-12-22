@@ -105,12 +105,12 @@ See [bench/BENCHMARK.md](bench/BENCHMARK.md) for the verified scorecards.
 ## Development
 
 ```bash
-npm run typecheck   # strict tsc --noEmit
-npm test            # node --test test/*.test.ts (Node >= 22.19)
-npm run build       # JS + .d.ts into dist/
-npm run bench:tier1 # offline own-cache economics replay
-npm run docs:check  # mermaid syntax + prettier over all markdown
-npm run docs:format # prettier --write over all markdown
+pnpm install          # Node >= 22.19, pnpm 12 (pinned by packageManager)
+pnpm run lint         # mermaid syntax + prettier check + strict tsc
+pnpm run format       # prettier --write over all markdown
+pnpm test             # node --test test/*.test.ts
+pnpm run build        # JS + .d.ts into dist/
+pnpm run bench:tier1  # offline own-cache economics replay
 ```
 
 ## Research foundation
