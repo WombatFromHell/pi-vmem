@@ -445,9 +445,9 @@ export class VirtualContextEngine {
   }
 
   /**
-   * `piTokensBefore` is the count Pi itself measured (CompactionPreparation.tokensBefore).
-   * vctx never judges "am I over the line" on its own chars/4 estimate: mixing the two
-   * scales is what let it cancel compactions it could not clear.
+   * `piTokensBefore` is Pi's own pre-compaction count (CompactionPreparation.tokensBefore), the
+   * same number its threshold rule uses. vctx never judges "am I over the line" on its own
+   * chars/4 estimate: mixing the two scales is what let it cancel compactions it could not clear.
    */
   canEmergencyFold<TMessage extends VctxMessageLike>(
     messages: readonly TMessage[],

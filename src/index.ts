@@ -1,6 +1,13 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+  hasExplicitOverride,
+  parseVctxConfig,
+  resolveVctxConfig,
+} from "./core/config.ts";
 import {
   computeAdaptiveMinBatchTokens,
   DEFAULT_ENGINE_SETTINGS,
@@ -12,7 +19,6 @@ import {
   VirtualContextStore,
   type EngineConfigInput,
   type GateDecisionReason,
-  type GateMode,
   type RuntimeContextInfo,
   type VctxMessageLike,
 } from "./core/index.ts";
@@ -21,7 +27,6 @@ const CHECKPOINT_ENTRY_TYPE = "vctx-checkpoint";
 const STATUS_KEY = "vctx";
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
-const DEFAULT_RETENTION_DAYS = 7;
 const MS_PER_DAY = 86_400_000;
 
 const ReadRefParams = Type.Object({
@@ -43,75 +48,33 @@ const ReadRefParams = Type.Object({
   ),
 });
 
-function parseEnvNumber(name: string, fallback: number, min: number, max?: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < min) return fallback;
-  if (max !== undefined && parsed > max) return fallback;
-  return parsed;
+const CONFIG_PATH =
+  process.env.VCTX_CONFIG_PATH?.trim() ||
+  path.join(os.homedir(), ".pi", "agent", "pi-vctx-config.json");
+
+function loadFileConfig() {
+  try {
+    return parseVctxConfig(fs.readFileSync(CONFIG_PATH, "utf8"));
+  } catch {
+    return {};
+  }
 }
 
-function parseEnvMode(raw: string | undefined): GateMode {
-  if (raw === "api" || raw === "local" || raw === "auto") {
-    return raw;
-  }
-  return DEFAULT_ENGINE_SETTINGS.mode;
-}
-
-function parseEnvBoolean(name: string, fallback: boolean): boolean {
-  const raw = process.env[name]?.trim().toLowerCase();
-  if (!raw) return fallback;
-  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") {
-    return false;
-  }
-  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") {
-    return true;
-  }
-  return fallback;
-}
-
+const FILE_CONFIG = loadFileConfig();
+const vctxConfig = () => resolveVctxConfig(FILE_CONFIG, process.env);
 function buildConfig(sessionId: string, cwd: string): EngineConfigInput {
   return {
     sessionId,
     storageRoot: path.join(cwd, ".pi", "vctx"),
-    hotWindowTurns: Math.floor(
-      parseEnvNumber("VCTX_HOT_WINDOW", DEFAULT_ENGINE_SETTINGS.hotWindowTurns, 0),
-    ),
-    minBatchTokens: Math.floor(
-      parseEnvNumber("VCTX_MIN_BATCH_TOKENS", DEFAULT_ENGINE_SETTINGS.minBatchTokens, 1),
-    ),
-    cachePriceRatio: parseEnvNumber(
-      "VCTX_CACHE_PRICE_RATIO",
-      DEFAULT_ENGINE_SETTINGS.cachePriceRatio,
-      0,
-      1,
-    ),
-    localHighWaterRatio: parseEnvNumber(
-      "VCTX_LOCAL_HIGH_WATER",
-      DEFAULT_ENGINE_SETTINGS.localHighWaterRatio,
-      0.1,
-      0.99,
-    ),
-    estimatedRemainingTurns: parseEnvNumber(
-      "VCTX_ESTIMATED_REMAINING_TURNS",
-      DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns,
-      1,
-    ),
-    hardCeilingRatio: parseEnvNumber(
-      "VCTX_HARD_CEILING",
-      DEFAULT_ENGINE_SETTINGS.hardCeilingRatio,
-      0.1,
-      0.99,
-    ),
-    mode: parseEnvMode(process.env.VCTX_MODE),
-    enableHsaEmptyWrap: parseEnvBoolean(
-      "VCTX_HSA_EMPTY_WRAP",
-      DEFAULT_ENGINE_SETTINGS.enableHsaEmptyWrap,
-    ),
-    maxReadRefBytes: Math.floor(
-      parseEnvNumber("VCTX_READ_REF_MAX_BYTES", DEFAULT_ENGINE_SETTINGS.maxReadRefBytes, 0),
-    ),
+    hotWindowTurns: vctxConfig().hotWindowTurns,
+    minBatchTokens: vctxConfig().minBatchTokens,
+    cachePriceRatio: vctxConfig().cachePriceRatio,
+    localHighWaterRatio: vctxConfig().localHighWaterRatio,
+    estimatedRemainingTurns: vctxConfig().estimatedRemainingTurns,
+    hardCeilingRatio: vctxConfig().hardCeilingRatio,
+    mode: vctxConfig().mode,
+    enableHsaEmptyWrap: vctxConfig().enableHsaEmptyWrap,
+    maxReadRefBytes: vctxConfig().maxReadRefBytes,
   };
 }
 
@@ -121,9 +84,7 @@ function deriveModelCachePricing(ctx: ExtensionContext): {
   source: "env" | "model" | "default";
 } {
   // Explicit VCTX_CACHE_PRICE_RATIO env override always wins.
-  const hasEnvOverride =
-    process.env.VCTX_CACHE_PRICE_RATIO !== undefined &&
-    process.env.VCTX_CACHE_PRICE_RATIO.trim().length > 0;
+  const hasOverride = hasExplicitOverride("cachePriceRatio", FILE_CONFIG, process.env);
 
   const cost = ctx.model?.cost;
   const inputRate = cost?.input ?? 0;
@@ -133,7 +94,7 @@ function deriveModelCachePricing(ctx: ExtensionContext): {
   const cacheWriteMultiplier =
     inputRate > 0 && cacheWriteRate > inputRate ? cacheWriteRate / inputRate : 1.0;
 
-  if (hasEnvOverride) {
+  if (hasOverride) {
     return { cacheWriteMultiplier, source: "env" };
   }
 
@@ -166,13 +127,8 @@ function resolveEffectiveContextWindow(pi: ExtensionAPI, ctx: ExtensionContext):
   }
 
   const usableWindow = Math.max(8_192, rawWindow - reserveTokens);
-  const envCapRaw = process.env.VCTX_CONTEXT_WINDOW?.trim();
-  if (envCapRaw) {
-    const parsed = Number(envCapRaw);
-    if (Number.isFinite(parsed) && parsed >= 8_192) {
-      return Math.min(usableWindow, Math.floor(parsed));
-    }
-  }
+  const cap = vctxConfig().contextWindow;
+  if (cap !== undefined) return Math.min(usableWindow, cap);
   return usableWindow;
 }
 
@@ -184,10 +140,7 @@ function buildRuntimeInfo(
   const model = ctx.model;
   const pricing = deriveModelCachePricing(ctx);
   const effectiveContextWindow = resolveEffectiveContextWindow(pi, ctx);
-  const hasExplicitMinBatch =
-    process.env.VCTX_MIN_BATCH_TOKENS !== undefined &&
-    process.env.VCTX_MIN_BATCH_TOKENS.trim().length > 0;
-
+  const hasExplicitMinBatch = hasExplicitOverride("minBatchTokens", FILE_CONFIG, process.env);
   const cost = model?.cost;
   const hasModelCost = (cost?.input ?? 0) > 0 || (cost?.cacheRead ?? 0) > 0;
 
@@ -305,7 +258,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     const sessionId = ctx.sessionManager.getSessionId() || "default";
     const config = buildConfig(sessionId, ctx.cwd);
     if (pruneOldSessions) {
-      const retentionDays = parseEnvNumber("VCTX_RETENTION_DAYS", DEFAULT_RETENTION_DAYS, 0);
+      const retentionDays = vctxConfig().retentionDays;
       if (retentionDays > 0) {
         try {
           VirtualContextStore.pruneExpiredSessions(
@@ -459,7 +412,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_before_compact", (event, ctx) => {
-    if (!parseEnvBoolean("VCTX_INTERCEPT_COMPACT", true)) {
+    if (!vctxConfig().compaction.enabled) {
       return undefined;
     }
     // Respect explicit manual /compact and overflow retries that require Pi's retry path.
