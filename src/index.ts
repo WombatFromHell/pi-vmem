@@ -268,6 +268,10 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
   let pendingFlushForMeter = false;
   let observedCharsPerToken = 4;
   let lastProjectedEquivChars = 0;
+  // Loop guard state: consecutive pass-throughs whose measured count did not drop.
+  let lastPassedTokensBefore: number | undefined;
+  let compactionNoProgress = 0;
+  let stallWarned = false;
 
   const ensureEngine = (ctx: ExtensionContext): VirtualContextEngine => {
     const sessionId = ctx.sessionManager.getSessionId() || "default";
@@ -477,6 +481,25 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
 
     // Nothing eligible, or folding cannot clear Pi's count -> let Pi compact.
     if (!estimate.canFold) {
+      // Loop guard: a pass-through at the same measured count means compaction ran and
+      // reclaimed nothing. Compaction is lossy, so warn once instead of looping silently.
+      const before = event.preparation?.tokensBefore;
+      if (typeof before === "number" && before > 0) {
+        compactionNoProgress =
+          lastPassedTokensBefore !== undefined && before >= lastPassedTokensBefore
+            ? compactionNoProgress + 1
+            : 0;
+        lastPassedTokensBefore = before;
+      }
+      if (compactionNoProgress >= 1 && !stallWarned) {
+        stallWarned = true;
+        if (ctx.hasUI) {
+          ctx.ui.notify(
+            `pi-vctx: compaction ran ${compactionNoProgress + 1} times without shrinking the context (~${Math.round(event.preparation?.tokensBefore ?? 0).toLocaleString()} tokens). Raising compaction.reserveTokens or starting a fresh session stops the lossy loop.`,
+            "warning",
+          );
+        }
+      }
       return undefined;
     }
 
@@ -486,6 +509,9 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       return undefined;
     }
 
+    compactionNoProgress = 0;
+    lastPassedTokensBefore = undefined;
+    stallWarned = false;
     pendingFlushForMeter = true;
     pi.appendEntry(CHECKPOINT_ENTRY_TYPE, folded.checkpoint);
     updateStatusBar(ctx);

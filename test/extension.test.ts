@@ -761,4 +761,53 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("warns once when compaction runs without shrinking the context", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-stall-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "compaction-stall",
+        hasUI: true,
+        provider: "llama-swap",
+        contextWindow: WINDOW,
+      });
+      const cold = buildFlushMessages(3, 100).messages;
+      const hotA = bigToolTurn(901, 3000);
+      const hotB = bigToolTurn(902, 3000);
+      const messages: Array<Record<string, unknown>> = [
+        { role: "system", content: SYSTEM },
+        ...cold,
+        hotA.assistant,
+        hotA.toolResult,
+        hotB.assistant,
+        hotB.toolResult,
+      ];
+      harness.setProjectionMessages(messages);
+      const tokensBefore = outgoingTokens(harness, messages);
+
+      // Same measured count twice: compaction ran and reclaimed nothing.
+      const first = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation: { tokensBefore },
+      });
+      const second = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation: { tokensBefore },
+      });
+      assert.equal(first, undefined);
+      assert.equal(second, undefined);
+
+      const warnings = harness.notifications.filter((n) => /without shrinking the context/i.test(n.message));
+      assert.equal(
+        warnings.length,
+        1,
+        `expected exactly one stall warning, got ${JSON.stringify(harness.notifications)}`,
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });
