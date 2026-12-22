@@ -1,7 +1,5 @@
 # pi-vmem
 
-![pi-vmem: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](https://raw.githubusercontent.com/WombatFromHell/pi-vmem/main/pi-vmem.png)
-
 A cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent`. The core
 (`src/core/`) is Pi-agnostic TypeScript; `src/index.ts` is a thin adapter over Pi's extension API.
 
@@ -119,6 +117,17 @@ Folio (`arXiv:2611.16627`), Context Has a Price (`arXiv:2611.22238`), Pichay (`a
 the UCSD masking study (`arXiv:2606.00408`) and _How Fast Do Agents Rot?_ (`arXiv:2609.01660`), and
 the Harness Sensitivity Audit (`arXiv:2612.06911`).
 
+## Credit
+
+This is a fork of **pi-vctx**, the cache-safe virtual context engine it began as, renamed because two
+other projects shaped what it folds in:
+
+- **[pi-vcc](https://github.com/sting8k/pi-vcc)** (MIT) — the deterministic, no-LLM compaction. `rank.ts`
+  and `token-estimate.ts` are ported from it, and `skipCustomTypes` plus the ranked-brief summary shape
+  follow its measurements.
+- **[SoL-Pi](https://github.com/NVlabs/SoL-Pi)** (NVIDIA, MIT) — `estimateRequestHorizon` in
+  `src/core/horizon.ts` is ported, which is where the measured fold cadence and its cooldown come from.
+
 ## License
 
-[MIT](./LICENSE) © 2026 nethangabrielb
+[MIT](./LICENSE) © 2026 WombatFromHell
