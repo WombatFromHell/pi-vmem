@@ -112,6 +112,23 @@ describe("deterministic compaction summary", () => {
     assert.equal(buildDeterministicSummary(args), buildDeterministicSummary(args));
   });
 
+  it("is invariant to Set insertion order", () => {
+    const args = {
+      messagesToSummarize: [user("t"), assistant("a")],
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+    };
+    const one = buildDeterministicSummary({
+      ...args,
+      fileOps: fileOps(["src/a.ts", "src/m.ts", "src/z.ts"], ["src/w.ts"], ["src/e.ts"]),
+    });
+    const two = buildDeterministicSummary({
+      ...args,
+      fileOps: fileOps(["src/z.ts", "src/a.ts", "src/m.ts"], ["src/w.ts"], ["src/e.ts"]),
+    });
+    assert.equal(one, two, "sorted, not insertion-ordered");
+  });
+
   it("survives empty input", () => {
     const out = buildDeterministicSummary({
       messagesToSummarize: [],
