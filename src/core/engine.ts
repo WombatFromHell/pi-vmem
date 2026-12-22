@@ -4,6 +4,7 @@ import {
   estimateTextTokens,
   evaluateGate,
 } from "./gate.ts";
+import { HorizonTracker } from "./horizon.ts";
 import { applyHsaEmptyWrapper } from "./hsa.ts";
 import {
   countLines,
@@ -222,6 +223,10 @@ export class VirtualContextEngine {
   private toolCallToRef: Record<string, string> = {};
   private toolCallMeta: Record<string, ToolCallMeta> = {};
   private manifest: ManifestEntry[] = [];
+  private readonly horizon = new HorizonTracker();
+  // No compaction yet is "long cooled down", so the first eligible request is not blocked.
+  private requestsSinceFlush = Number.POSITIVE_INFINITY;
+  private userMessageCount = 0;
   private flushCount = 0;
   private faultCount = 0;
   private tokensSavedTotal = 0;
@@ -316,6 +321,8 @@ export class VirtualContextEngine {
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
   ): ProjectMessagesResult<TMessage> {
+    this.observeRequest(messages);
+
     let analysis = this.analyzeColdCandidates(messages, runtimeInfo);
     let gateDecision = this.evaluateCandidatesGate(analysis, runtimeInfo);
 
@@ -348,7 +355,12 @@ export class VirtualContextEngine {
     let reclaimedTokens = 0;
     const foldedRefs: RefRecord[] = [];
 
-    if (gateDecision.shouldFlush && analysis.candidates.length > 0) {
+    // Cooldown: folding two turns in a row invalidates the cache twice for one task,
+    // unless the ceiling is close enough that folding is not a choice.
+    const coolingDown =
+      this.requestsSinceFlush < this.config.minimumRequestsSinceCompaction && !atForcedCeiling;
+
+    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && !coolingDown) {
       for (const candidate of analysis.candidates) {
         const ref = this.persistCandidateRef(candidate);
         foldedRefs.push(ref);
@@ -359,6 +371,7 @@ export class VirtualContextEngine {
       }
       this.flushCount += 1;
       this.tokensSavedTotal += reclaimedTokens;
+      this.requestsSinceFlush = 0;
       didFlush = true;
     }
 
@@ -554,6 +567,7 @@ export class VirtualContextEngine {
       flushCount: this.flushCount,
       faultCount: this.faultCount,
       tokensSavedTotal: this.tokensSavedTotal,
+      horizonSamples: this.horizon.samples,
       pinnedArtifacts: this.getPinnedArtifacts(),
     };
   }
@@ -575,6 +589,9 @@ export class VirtualContextEngine {
       flushCount: this.flushCount,
       faultCount: this.faultCount,
       tokensSavedTotal: this.tokensSavedTotal,
+      horizon: this.horizon.snapshot(),
+      requestsSinceFlush: this.requestsSinceFlush,
+      userMessageCount: this.userMessageCount,
     };
   }
 
@@ -603,6 +620,15 @@ export class VirtualContextEngine {
     this.flushCount = latest.flushCount;
     this.faultCount = latest.faultCount;
     this.tokensSavedTotal = latest.tokensSavedTotal;
+    if (latest.horizon) {
+      this.horizon.restore(latest.horizon);
+    }
+    if (typeof latest.requestsSinceFlush === "number") {
+      this.requestsSinceFlush = latest.requestsSinceFlush;
+    }
+    if (typeof latest.userMessageCount === "number") {
+      this.userMessageCount = latest.userMessageCount;
+    }
     return true;
   }
 
@@ -694,6 +720,25 @@ export class VirtualContextEngine {
     return record;
   }
 
+  /** A new user message is a task boundary: vctx does not read plan steps. */
+  private observeRequest(messages: readonly { role: string }[]): void {
+    const users = messages.filter((m) => m.role === "user").length;
+    const boundary = users > this.userMessageCount && this.userMessageCount > 0;
+    this.userMessageCount = users;
+    this.horizon.observeRequest(boundary);
+    this.requestsSinceFlush += 1;
+  }
+
+  /** Measured horizon when there is one; the first fold gets a wider berth (no cache debt yet). */
+  private gateConfig() {
+    const measured = this.horizon.estimate();
+    if (measured.requests <= 0) {
+      return this.config;
+    }
+    const scale = this.getStats().flushCount === 0 ? this.config.firstCompactionRequestScale : 1;
+    return { ...this.config, estimatedRemainingTurns: measured.requests * scale };
+  }
+
   private evaluateCandidatesGate(
     analysis: {
       candidates: ColdCandidate[];
@@ -720,7 +765,7 @@ export class VirtualContextEngine {
       suffixTokensS,
       totalTokens: analysis.totalTokens,
       runtime: runtimeInfo,
-      config: this.config,
+      config: this.gateConfig(),
     });
   }
 

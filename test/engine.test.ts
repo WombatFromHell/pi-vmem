@@ -183,6 +183,7 @@ describe("VirtualContextEngine", () => {
         minBatchTokens: 1_000,
         estimatedRemainingTurns: 12,
         cachePriceRatio: 0.1,
+        minimumRequestsSinceCompaction: 1, // this test folds twice back to back on purpose
       });
 
       const authPayload = generateFileLines("auth", 60, 80); // ~4800 chars = ~1200 tokens
@@ -946,6 +947,100 @@ describe("proven savings", () => {
       const replay = [...(first.messages as unknown as TestMessage[]), makeAssistant("later", 999)];
       const second = engine.projectMessages(replay, runtime);
       assert.equal(second.reclaimedTokens, 0, "already-folded results claim nothing");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+describe("cadence", () => {
+  const runtime = { contextWindow: 200_000, provider: "anthropic" };
+
+  const coldEngine = (sessionId: string, storageRoot: string, overrides: Record<string, unknown> = {}) =>
+    new VirtualContextEngine({
+      sessionId,
+      storageRoot,
+      hotWindowTurns: 1,
+      minBatchTokens: 1_000,
+      estimatedRemainingTurns: 12,
+      cachePriceRatio: 0.1,
+      ...overrides,
+    } as never);
+
+  const turn = (n: number): TestMessage[] => {
+    const messages: TestMessage[] = [makeUser(`task ${n}`, 1)];
+    for (let i = 1; i <= n; i++) {
+      messages.push(makeAssistant(`read ${i}`, i * 10));
+      messages.push(makeToolResult(`tc_${i}`, "read", generateFileLines(`f${i}`, 60, 80), i * 10 + 1));
+    }
+    messages.push(makeAssistant("hot", 999));
+    return messages;
+  };
+
+  it("does not fold two turns in a row", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-cadence-"));
+    try {
+      const engine = coldEngine("cadence", tempDir);
+      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold is allowed");
+      assert.equal(engine.projectMessages(turn(7), runtime).didFlush, false, "cooldown blocks the next");
+      assert.equal(engine.projectMessages(turn(8), runtime).didFlush, true, "then it is allowed again");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("never lets the cooldown block an emergency fold", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-cadence-"));
+    try {
+      // The cooldown gates the projection path only: compaction must always be able to fold.
+      const engine = coldEngine("cadence-forced", tempDir, { minBatchTokens: 200 });
+      engine.projectMessages(turn(6), runtime); // folds, arms the cooldown
+      assert.equal(engine.forceBatchFold(turn(7), runtime).didFlush, true, "an emergency fold ignores it");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("narrows the gate to the measured horizon once there is one", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-horizon-"));
+    try {
+      const engine = coldEngine("horizon", tempDir, { minimumRequestsSinceCompaction: 1 });
+      const first = engine.projectMessages(turn(6), runtime);
+      assert.equal(first.gateDecision.reason, "break_even", "the config horizon allows it");
+
+      const shortTask = [makeUser("new task", 1), ...turn(6).slice(1)];
+      engine.projectMessages(shortTask, runtime);
+      const narrowed = engine.projectMessages(shortTask, runtime);
+      assert.notEqual(narrowed.gateDecision.reason, "break_even", "the measured horizon narrowed the gate");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the measured horizon across a restart", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-horizon-persist-"));
+    try {
+      const engine = coldEngine("horizon-persist", tempDir, { minimumRequestsSinceCompaction: 1 });
+      let history: TestMessage[] = [makeUser("task 1", 1)];
+      for (let task = 1; task <= 3; task++) {
+        if (task > 1) history = [...history, makeUser(`task ${task}`, task)];
+        for (let i = 1; i <= 4; i++) {
+          const id = `tc_${task}_${i}`;
+          history = [
+            ...history,
+            makeAssistant(`read ${task}.${i}`, task * 100 + i * 10),
+            makeToolResult(id, "read", generateFileLines(`${task}-${i}`, 60, 80), task * 100 + i * 10 + 1),
+          ];
+        }
+        engine.projectMessages(history, runtime);
+      }
+      engine.forceBatchFold([...history, makeAssistant("hot", 9999)], runtime); // flush writes the checkpoint
+      const samples = engine.getStats().horizonSamples;
+      assert.ok(samples > 0, "the session recorded intervals");
+
+      // Core hands checkpoints to the adapter; restoring is a pure function of that array.
+      const restored = coldEngine("horizon-persist", tempDir, { minimumRequestsSinceCompaction: 1 });
+      assert.equal(restored.restoreFromCheckpoints([engine.exportCheckpoint()]), true);
+      assert.equal(restored.getStats().horizonSamples, samples, "the checkpoint carried the horizon");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

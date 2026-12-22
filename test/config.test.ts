@@ -106,3 +106,16 @@ it("reads skipCustomTypes from the file and lets env override it", () => {
   assert.deepEqual(resolveVctxConfig(file, { VCTX_SKIP_CUSTOM_TYPES: "x, y " }).skipCustomTypes, ["x", "y"]);
   assert.deepEqual(resolveVctxConfig({}, {}).skipCustomTypes, []);
 });
+
+it("reads the cadence knobs from env, then defaults", () => {
+  const resolved = resolveVctxConfig({}, {
+    VCTX_MIN_REQUESTS_BETWEEN: "3",
+    VCTX_FIRST_FOLD_SCALE: "1.5",
+  });
+  assert.equal(resolved.minimumRequestsSinceCompaction, 3);
+  assert.equal(resolved.firstCompactionRequestScale, 1.5);
+
+  const fallback = resolveVctxConfig({}, {});
+  assert.equal(fallback.minimumRequestsSinceCompaction, DEFAULT_ENGINE_SETTINGS.minimumRequestsSinceCompaction);
+  assert.equal(fallback.firstCompactionRequestScale, DEFAULT_ENGINE_SETTINGS.firstCompactionRequestScale);
+});

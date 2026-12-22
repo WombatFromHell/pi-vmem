@@ -46,6 +46,8 @@ export interface EngineConfig {
   hotWindowMaxRatio: number;
   minBatchTokens: number;
   estimatedRemainingTurns: number;
+  minimumRequestsSinceCompaction: number;
+  firstCompactionRequestScale: number;
   cachePriceRatio: number;
   hardCeilingRatio: number;
   localHighWaterRatio: number;
@@ -109,6 +111,10 @@ export interface EngineCheckpoint extends FoldedState {
   flushCount: number;
   faultCount: number;
   tokensSavedTotal: number;
+  /** Measured request horizon, so a restart keeps what the session already showed. */
+  horizon?: { intervals: number[]; sinceBoundary: number; window: number };
+  requestsSinceFlush?: number;
+  userMessageCount?: number;
 }
 
 export interface RuntimeContextInfo {
@@ -220,6 +226,7 @@ export interface EngineStats {
   flushCount: number;
   faultCount: number;
   tokensSavedTotal: number;
+  horizonSamples: number;
   pinnedArtifacts: string[];
 }
 

@@ -7,6 +7,8 @@ export interface VctxFileConfig {
   mode?: GateMode;
   hotWindowTurns?: number;
   minBatchTokens?: number;
+  minimumRequestsSinceCompaction?: number;
+  firstCompactionRequestScale?: number;
   cachePriceRatio?: number;
   localHighWaterRatio?: number;
   estimatedRemainingTurns?: number;
@@ -24,6 +26,8 @@ export interface ResolvedVctxConfig {
   mode: GateMode;
   hotWindowTurns: number;
   minBatchTokens: number;
+  minimumRequestsSinceCompaction: number;
+  firstCompactionRequestScale: number;
   cachePriceRatio: number;
   localHighWaterRatio: number;
   estimatedRemainingTurns: number;
@@ -51,6 +55,17 @@ interface NumberSpec {
 const NUMBERS = {
   hotWindowTurns: { env: "VCTX_HOT_WINDOW", def: DEFAULT_ENGINE_SETTINGS.hotWindowTurns, min: 0, int: true },
   minBatchTokens: { env: "VCTX_MIN_BATCH_TOKENS", def: DEFAULT_ENGINE_SETTINGS.minBatchTokens, min: 1, int: true },
+  minimumRequestsSinceCompaction: {
+    env: "VCTX_MIN_REQUESTS_BETWEEN",
+    def: DEFAULT_ENGINE_SETTINGS.minimumRequestsSinceCompaction,
+    min: 0,
+    int: true,
+  },
+  firstCompactionRequestScale: {
+    env: "VCTX_FIRST_FOLD_SCALE",
+    def: DEFAULT_ENGINE_SETTINGS.firstCompactionRequestScale,
+    min: 1,
+  },
   cachePriceRatio: { env: "VCTX_CACHE_PRICE_RATIO", def: DEFAULT_ENGINE_SETTINGS.cachePriceRatio, min: 0, max: 1 },
   localHighWaterRatio: { env: "VCTX_LOCAL_HIGH_WATER", def: DEFAULT_ENGINE_SETTINGS.localHighWaterRatio, min: 0.1, max: 0.99 },
   estimatedRemainingTurns: { env: "VCTX_ESTIMATED_REMAINING_TURNS", def: DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns, min: 1, int: true },
@@ -64,6 +79,8 @@ const ENV_KEYS: Record<ConfigKey, string> = {
   mode: "VCTX_MODE",
   hotWindowTurns: NUMBERS.hotWindowTurns.env,
   minBatchTokens: NUMBERS.minBatchTokens.env,
+  minimumRequestsSinceCompaction: NUMBERS.minimumRequestsSinceCompaction.env,
+  firstCompactionRequestScale: NUMBERS.firstCompactionRequestScale.env,
   cachePriceRatio: NUMBERS.cachePriceRatio.env,
   localHighWaterRatio: NUMBERS.localHighWaterRatio.env,
   estimatedRemainingTurns: NUMBERS.estimatedRemainingTurns.env,
@@ -178,6 +195,8 @@ export function resolveVctxConfig(file: VctxFileConfig, env: NodeJS.ProcessEnv):
     mode: pick(env.VCTX_MODE, file.mode, MODES, DEFAULT_ENGINE_SETTINGS.mode),
     hotWindowTurns: num("hotWindowTurns"),
     minBatchTokens: num("minBatchTokens"),
+    minimumRequestsSinceCompaction: num("minimumRequestsSinceCompaction"),
+    firstCompactionRequestScale: num("firstCompactionRequestScale"),
     cachePriceRatio: num("cachePriceRatio"),
     localHighWaterRatio: num("localHighWaterRatio"),
     estimatedRemainingTurns: num("estimatedRemainingTurns"),

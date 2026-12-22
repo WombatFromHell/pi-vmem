@@ -13,6 +13,8 @@ export const DEFAULT_ENGINE_SETTINGS: Omit<EngineConfig, "sessionId" | "storageR
   hotWindowMaxRatio: 0.3,
   minBatchTokens: 20_000,
   estimatedRemainingTurns: 12,
+  minimumRequestsSinceCompaction: 2,
+  firstCompactionRequestScale: 2,
   cachePriceRatio: 0.1,
   hardCeilingRatio: 0.8,
   localHighWaterRatio: 0.65,
