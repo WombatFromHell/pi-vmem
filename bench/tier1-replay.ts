@@ -41,7 +41,7 @@ const PRICING_MODELS: readonly PricingModel[] = [
 ];
 
 interface ArmResult {
-  arm: "vanilla" | "naive-rolling" | "pi-vctx";
+  arm: "vanilla" | "naive-rolling" | "pi-vmem";
   turns: number;
   totalRawPromptTokens: number;
   warmCacheHitRate: number;
@@ -92,7 +92,7 @@ function buildSyntheticTraces(): ReplayTrace[] {
           isError: false,
         });
       } else if (t === 26) {
-        // Re-read src/auth.ts (triggers fault pinning in pi-vctx!)
+        // Re-read src/auth.ts (triggers fault pinning in pi-vmem!)
         messages.push({
           role: "toolResult",
           toolCallId: `tc_lh_${t}`,
@@ -357,7 +357,7 @@ function replayArm(
   }
 
   let engine: VirtualContextEngine | undefined;
-  if (arm === "pi-vctx") {
+  if (arm === "pi-vmem") {
     engine = new VirtualContextEngine({
       sessionId: `${trace.id}-${arm}`,
       storageRoot,
@@ -536,14 +536,14 @@ function main(): void {
     traces.push(...loaded.slice(0, args.limit));
   }
 
-  const tempRoot = mkdtempSync(path.join(tmpdir(), "pi-vctx-tier1-"));
+  const tempRoot = mkdtempSync(path.join(tmpdir(), "pi-vmem-tier1-"));
   const results: TraceComparison[] = [];
 
   try {
     for (const trace of traces) {
       const vanilla = replayArm(trace, "vanilla", tempRoot, args.cacheRatio);
       const rolling = replayArm(trace, "naive-rolling", tempRoot, args.cacheRatio);
-      const vctx = replayArm(trace, "pi-vctx", tempRoot, args.cacheRatio);
+      const vctx = replayArm(trace, "pi-vmem", tempRoot, args.cacheRatio);
       results.push({
         traceId: trace.id,
         source: trace.source,
@@ -552,7 +552,7 @@ function main(): void {
         arms: {
           vanilla,
           "naive-rolling": rolling,
-          "pi-vctx": vctx,
+          "pi-vmem": vctx,
         },
       });
     }
@@ -564,7 +564,7 @@ function main(): void {
   for (const row of results) {
     const v = row.arms.vanilla;
     const r = row.arms["naive-rolling"];
-    const p = row.arms["pi-vctx"];
+    const p = row.arms["pi-vmem"];
     const vDS = v.effectiveTokens.deepseek_c01_w100 ?? 0;
     const rDS = r.effectiveTokens.deepseek_c01_w100 ?? 0;
     const pDS = p.effectiveTokens.deepseek_c01_w100 ?? 0;
@@ -580,7 +580,7 @@ function main(): void {
       `  naive-rolling | raw=${r.totalRawPromptTokens.toLocaleString().padStart(10)} | warmHit=${pct(r.warmCacheHitRate).padStart(6)} | flushes=${String(r.flushes).padStart(2)} | billed(c=0.1,w=1.0)=${Math.round(rDS).toLocaleString().padStart(9)} (${deltaPct(rDS, vDS).padStart(6)}) | billed(c=0.1,w=1.25)=${Math.round(rAn).toLocaleString().padStart(9)} (${deltaPct(rAn, vAn).padStart(6)})`,
     );
     console.log(
-      `  pi-vctx       | raw=${p.totalRawPromptTokens.toLocaleString().padStart(10)} | warmHit=${pct(p.warmCacheHitRate).padStart(6)} | flushes=${String(p.flushes).padStart(2)} | billed(c=0.1,w=1.0)=${Math.round(pDS).toLocaleString().padStart(9)} (${deltaPct(pDS, vDS).padStart(6)}) | billed(c=0.1,w=1.25)=${Math.round(pAn).toLocaleString().padStart(9)} (${deltaPct(pAn, vAn).padStart(6)}) | folded=${p.foldedCount} faults=${p.faults} pins=${p.pinnedCount}`,
+      `  pi-vmem       | raw=${p.totalRawPromptTokens.toLocaleString().padStart(10)} | warmHit=${pct(p.warmCacheHitRate).padStart(6)} | flushes=${String(p.flushes).padStart(2)} | billed(c=0.1,w=1.0)=${Math.round(pDS).toLocaleString().padStart(9)} (${deltaPct(pDS, vDS).padStart(6)}) | billed(c=0.1,w=1.25)=${Math.round(pAn).toLocaleString().padStart(9)} (${deltaPct(pAn, vAn).padStart(6)}) | folded=${p.foldedCount} faults=${p.faults} pins=${p.pinnedCount}`,
     );
     console.log("");
   }
@@ -591,23 +591,23 @@ function main(): void {
 
   const vTotal02 = sum("vanilla", "deepseek_c002_w100");
   const rTotal02 = sum("naive-rolling", "deepseek_c002_w100");
-  const pTotal02 = sum("pi-vctx", "deepseek_c002_w100");
+  const pTotal02 = sum("pi-vmem", "deepseek_c002_w100");
   const vTotalDS = sum("vanilla", "deepseek_c01_w100");
   const rTotalDS = sum("naive-rolling", "deepseek_c01_w100");
-  const pTotalDS = sum("pi-vctx", "deepseek_c01_w100");
+  const pTotalDS = sum("pi-vmem", "deepseek_c01_w100");
   const vTotalAn = sum("vanilla", "anthropic_c01_w125");
   const rTotalAn = sum("naive-rolling", "anthropic_c01_w125");
-  const pTotalAn = sum("pi-vctx", "anthropic_c01_w125");
+  const pTotalAn = sum("pi-vmem", "anthropic_c01_w125");
 
   console.log(`=== Aggregate Across All Traces (engine gate c=${args.cacheRatio}) ===`);
   console.log(
-    `  DeepSeek 50x (c=0.02, w=1.00):    vanilla=${Math.round(vTotal02).toLocaleString()} | naive-rolling=${Math.round(rTotal02).toLocaleString()} (${deltaPct(rTotal02, vTotal02)}) | pi-vctx=${Math.round(pTotal02).toLocaleString()} (${deltaPct(pTotal02, vTotal02)} vs vanilla, ${deltaPct(pTotal02, rTotal02)} vs rolling)`,
+    `  DeepSeek 50x (c=0.02, w=1.00):    vanilla=${Math.round(vTotal02).toLocaleString()} | naive-rolling=${Math.round(rTotal02).toLocaleString()} (${deltaPct(rTotal02, vTotal02)}) | pi-vmem=${Math.round(pTotal02).toLocaleString()} (${deltaPct(pTotal02, vTotal02)} vs vanilla, ${deltaPct(pTotal02, rTotal02)} vs rolling)`,
   );
   console.log(
-    `  Standard 10x (c=0.10, w=1.00):    vanilla=${Math.round(vTotalDS).toLocaleString()} | naive-rolling=${Math.round(rTotalDS).toLocaleString()} (${deltaPct(rTotalDS, vTotalDS)}) | pi-vctx=${Math.round(pTotalDS).toLocaleString()} (${deltaPct(pTotalDS, vTotalDS)} vs vanilla, ${deltaPct(pTotalDS, rTotalDS)} vs rolling)`,
+    `  Standard 10x (c=0.10, w=1.00):    vanilla=${Math.round(vTotalDS).toLocaleString()} | naive-rolling=${Math.round(rTotalDS).toLocaleString()} (${deltaPct(rTotalDS, vTotalDS)}) | pi-vmem=${Math.round(pTotalDS).toLocaleString()} (${deltaPct(pTotalDS, vTotalDS)} vs vanilla, ${deltaPct(pTotalDS, rTotalDS)} vs rolling)`,
   );
   console.log(
-    `  Anthropic 10x (c=0.10, w=1.25):   vanilla=${Math.round(vTotalAn).toLocaleString()} | naive-rolling=${Math.round(rTotalAn).toLocaleString()} (${deltaPct(rTotalAn, vTotalAn)}) | pi-vctx=${Math.round(pTotalAn).toLocaleString()} (${deltaPct(pTotalAn, vTotalAn)} vs vanilla, ${deltaPct(pTotalAn, rTotalAn)} vs rolling)`,
+    `  Anthropic 10x (c=0.10, w=1.25):   vanilla=${Math.round(vTotalAn).toLocaleString()} | naive-rolling=${Math.round(rTotalAn).toLocaleString()} (${deltaPct(rTotalAn, vTotalAn)}) | pi-vmem=${Math.round(pTotalAn).toLocaleString()} (${deltaPct(pTotalAn, vTotalAn)} vs vanilla, ${deltaPct(pTotalAn, rTotalAn)} vs rolling)`,
   );
 
   const outDir = path.resolve(import.meta.dirname, "results");

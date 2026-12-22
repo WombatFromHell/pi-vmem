@@ -10,7 +10,7 @@ import {
 const env = (raw: Record<string, string> = {}): NodeJS.ProcessEnv =>
   raw as unknown as NodeJS.ProcessEnv;
 
-describe("pi-vctx-config.json resolution", () => {
+describe("pi-vmem-config.json resolution", () => {
   it("falls back to defaults when the file is missing or unparseable", () => {
     for (const raw of [undefined, "", "{not json", "[]", "42"]) {
       const resolved = resolveVctxConfig(parseVctxConfig(raw), env());

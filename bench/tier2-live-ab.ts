@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BENCHMARK_TASKS, type BenchmarkTask } from "./fixtures.ts";
 
-type ArmName = "vanilla" | "pi-vctx" | "naive-rolling";
+type ArmName = "vanilla" | "pi-vmem" | "naive-rolling";
 
 interface TurnUsage {
   turn: number;
@@ -120,7 +120,7 @@ async function runSingleArm(
   keepRecentOverride?: number,
   modelContextWindow = 1_000_000,
 ): Promise<LiveRunResult> {
-  const workDir = mkdtempSync(path.join(tmpdir(), `pi-vctx-live-${task.id}-${arm}-`));
+  const workDir = mkdtempSync(path.join(tmpdir(), `pi-vmem-live-${task.id}-${arm}-`));
   const sessionDir = path.join(workDir, ".bench-sessions");
   mkdirSync(sessionDir, { recursive: true });
   task.setup(workDir);

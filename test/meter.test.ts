@@ -7,7 +7,7 @@ import { OwnCacheMeter } from "../src/core/meter.ts";
 
 describe("Own-cache LCP accounting meter", () => {
   it("reports near-100% prefix retention on normal turns and captures flush drops", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-meter-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-meter-"));
     const metricsPath = path.join(tempDir, "metrics.jsonl");
 
     try {
@@ -118,7 +118,7 @@ describe("Own-cache LCP accounting meter", () => {
   });
 
   it("refuses to follow symlinked metricsPath or safeRoot and writes metrics with 0o600 permissions", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-meter-sec-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-meter-sec-"));
     try {
       const outsideFile = path.join(tempDir, "outside.txt");
       writeFileSync(outsideFile, "untouched", "utf8");

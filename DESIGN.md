@@ -1,6 +1,6 @@
-# DESIGN — pi-vctx
+# DESIGN — pi-vmem
 
-How pi-vctx decides what leaves the context, what it costs, and what comes back.
+How pi-vmem decides what leaves the context, what it costs, and what comes back.
 User-facing configuration lives in [README.md](./README.md); the measured results are in
 [bench/BENCHMARK.md](bench/BENCHMARK.md).
 
@@ -9,7 +9,7 @@ User-facing configuration lives in [README.md](./README.md); the measured result
 Every model request re-sends the whole conversation. Providers charge a prefix-cache **read** at
 roughly `c` (typically `0.1`) of the input price and a cache **write** at `w` (typically `1.0`).
 Removing tokens from the middle of a conversation invalidates everything after it, so a fold must
-save more than the rewrite it causes. pi-vctx is the policy that decides _when_ that trade is worth
+save more than the rewrite it causes. pi-vmem is the policy that decides _when_ that trade is worth
 it, _what_ to evict, and how to bring it back losslessly — without ever calling a model.
 
 ## 2. Module graph
@@ -164,7 +164,7 @@ flowchart TD
   A["session_before_compact"] --> B{"reason manual or<br/>willRetry?"}
   B -- yes --> C["never cancel;<br/>build deterministic summary anyway"]
   B -- no --> D{"Pi's measured tokensBefore -<br/>0.8 * reclaimable < ceiling?"}
-  D -- yes --> E["cancel: true + deterministic summary<br/>(details.compactor = pi-vctx)"]
+  D -- yes --> E["cancel: true + deterministic summary<br/>(details.compactor = pi-vmem)"]
   D -- no --> F{"can vctx build a summary?<br/>not delegate mode, has firstKeptEntryId,<br/>non-empty result"}
   F -- yes --> G["deterministic summary"]
   F -- no --> H["undefined: Pi's own path runs"]

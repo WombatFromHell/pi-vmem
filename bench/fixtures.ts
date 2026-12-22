@@ -4,7 +4,7 @@ import path from "node:path";
 export interface BenchmarkTask {
   id: string;
   title: string;
-  arms: Array<"vanilla" | "pi-vctx" | "naive-rolling">;
+  arms: Array<"vanilla" | "pi-vmem" | "naive-rolling">;
   vctxEnv: Record<string, string>;
   naiveRollingEnv: Record<string, string>;
   /** Optional default effective context budget (tokens) enforced via workspace .pi/settings.json for BOTH arms. */
@@ -53,7 +53,7 @@ export const BENCHMARK_TASKS: readonly BenchmarkTask[] = [
   {
     id: "long-horizon-audit",
     title: "Long-Horizon 14-Module Audit & 3-Bug Fix",
-    arms: ["vanilla", "pi-vctx", "naive-rolling"],
+    arms: ["vanilla", "pi-vmem", "naive-rolling"],
     vctxEnv: {
       VCTX_HOT_WINDOW: "4",
       VCTX_MIN_BATCH_TOKENS: "10000",
@@ -194,7 +194,7 @@ Follow these steps in order:
   {
     id: "page-fault-pin",
     title: "Demand Page-In via read_ref & Fault Pinning",
-    arms: ["vanilla", "pi-vctx"],
+    arms: ["vanilla", "pi-vmem"],
     vctxEnv: {
       VCTX_HOT_WINDOW: "3",
       VCTX_MIN_BATCH_TOKENS: "8000",
@@ -293,7 +293,7 @@ Follow these steps strictly in order:
   {
     id: "hsa-empty-recovery",
     title: "Short-Horizon HSA Empty-Result Recovery",
-    arms: ["vanilla", "pi-vctx"],
+    arms: ["vanilla", "pi-vmem"],
     vctxEnv: {},
     naiveRollingEnv: {},
     setup(workDir: string): void {
@@ -341,8 +341,8 @@ There is an off-by-one bug in the rebate function (previously named \`calculateL
   },
   {
     id: "compaction-gauntlet",
-    title: "Context-Capped Compaction & Lossless-Recall Gauntlet (Vanilla vs. Default pi-vctx)",
-    arms: ["vanilla", "pi-vctx"],
+    title: "Context-Capped Compaction & Lossless-Recall Gauntlet (Vanilla vs. Default pi-vmem)",
+    arms: ["vanilla", "pi-vmem"],
     // Zero hardcoded VCTX_* overrides: tests pure dynamic defaults (effective window, c, w, adaptive minBatchTokens).
     vctxEnv: {},
     naiveRollingEnv: {},

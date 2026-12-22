@@ -57,7 +57,7 @@ const ReadRefParams = Type.Object({
 
 const CONFIG_PATH =
   process.env.VCTX_CONFIG_PATH?.trim() ||
-  path.join(os.homedir(), ".pi", "agent", "pi-vctx-config.json");
+  path.join(os.homedir(), ".pi", "agent", "pi-vmem-config.json");
 
 function loadFileConfig() {
   try {
@@ -219,7 +219,7 @@ export function formatAutoFlushNotification(
   reason: GateDecisionReason,
 ): string {
   const itemLabel = foldedInBatch === 1 ? "tool result" : "tool results";
-  return `⚡ pi-vctx folded ${foldedInBatch} ${itemLabel} (~${reclaimedTokens.toLocaleString()} tokens reclaimed, ${formatFlushReason(reason)})`;
+  return `⚡ pi-vmem folded ${foldedInBatch} ${itemLabel} (~${reclaimedTokens.toLocaleString()} tokens reclaimed, ${formatFlushReason(reason)})`;
 }
 
 /**
@@ -265,7 +265,7 @@ function deterministicCompaction(
       firstKeptEntryId: preparation.firstKeptEntryId,
       tokensBefore: preparation.tokensBefore,
       details: {
-        compactor: "pi-vctx",
+        compactor: "pi-vmem",
         charsPerToken: calibration,
         summarizedMessages: preparation.messagesToSummarize.length,
       },
@@ -273,7 +273,7 @@ function deterministicCompaction(
   };
 }
 
-export default function piVctxExtension(pi: ExtensionAPI): void {
+export default function piVmemExtension(pi: ExtensionAPI): void {
   let engine: VirtualContextEngine | undefined;
   let meter: OwnCacheMeter | undefined;
   let pendingFlushForMeter = false;
@@ -300,7 +300,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     try {
       pi.appendEntry(JOURNAL_ENTRY_TYPE, entry);
     } catch (error) {
-      console.error(`[pi-vctx] journal write failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`[pi-vmem] journal write failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -447,7 +447,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     );
     if (!codemodeActive) return;
     const guideline =
-      'Tool outputs pi-vctx paged out stay recoverable inside a codemode script via `await tools.read_ref({ id: "obs_XXX" })`; return a short summary and let pi-vctx page the rest.';
+      'Tool outputs pi-vmem paged out stay recoverable inside a codemode script via `await tools.read_ref({ id: "obs_XXX" })`; return a short summary and let pi-vmem page the rest.';
     if (!event.systemPromptOptions.promptGuidelines.includes(guideline)) {
       event.systemPromptOptions.promptGuidelines.push(guideline);
     }
@@ -572,7 +572,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
         stallWarned = true;
         if (ctx.hasUI) {
           ctx.ui.notify(
-            `pi-vctx: compaction ran ${compactionNoProgress + 1} times without shrinking the context (~${Math.round(event.preparation?.tokensBefore ?? 0).toLocaleString()} tokens). Raising compaction.reserveTokens or starting a fresh session stops the lossy loop.`,
+            `pi-vmem: compaction ran ${compactionNoProgress + 1} times without shrinking the context (~${Math.round(event.preparation?.tokensBefore ?? 0).toLocaleString()} tokens). Raising compaction.reserveTokens or starting a fresh session stops the lossy loop.`,
             "warning",
           );
         }
@@ -584,7 +584,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
         willRetry: event.willRetry,
         tokensBefore: event.preparation?.tokensBefore,
         summaryChars: result?.compaction.summary.length ?? 0,
-        compactor: result ? "pi-vctx" : "pi-default",
+        compactor: result ? "pi-vmem" : "pi-default",
       });
       return result;
     }
@@ -605,7 +605,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
 
     if (ctx.hasUI) {
       ctx.ui.notify(
-        `pi-vctx folded ${folded.foldedCount} cold tool result(s) (~${folded.reclaimedTokens.toLocaleString()} tokens), skipping LLM compaction.`,
+        `pi-vmem folded ${folded.foldedCount} cold tool result(s) (~${folded.reclaimedTokens.toLocaleString()} tokens), skipping LLM compaction.`,
         "info",
       );
     }
@@ -677,7 +677,7 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
           const effectiveW = runtime.cacheWriteMultiplier ?? 1.0;
           const effectiveMinBatch = runtime.minBatchTokens ?? active.config.minBatchTokens;
           const lines = [
-            `pi-vctx status (session ${stats.sessionId})`,
+            `pi-vmem status (session ${stats.sessionId})`,
             `  mode: ${mode} (configured: ${stats.mode}) | window: ${runtime.contextWindow.toLocaleString()} | minBatch: ${effectiveMinBatch.toLocaleString()}`,
             `  pricing: c=${effectiveC.toFixed(3)} (${pricing.source}), w=${effectiveW.toFixed(2)}`,
             `  refs: ${stats.refsCount} | folded: ${stats.foldedCount} | pinned: ${stats.pinnedCount}`,
@@ -698,14 +698,14 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
             buildRuntimeInfo(pi, ctx, observedCharsPerToken),
           );
           if (!folded.didFlush || !folded.checkpoint) {
-            ctx.ui.notify("pi-vctx: no eligible cold tool outputs to fold.", "info");
+            ctx.ui.notify("pi-vmem: no eligible cold tool outputs to fold.", "info");
             return;
           }
           pendingFlushForMeter = true;
           appendCheckpoint(folded.checkpoint);
           updateStatusBar(ctx);
           ctx.ui.notify(
-            `pi-vctx flushed ${folded.foldedCount} tool result(s), reclaiming ~${folded.reclaimedTokens.toLocaleString()} tokens.`,
+            `pi-vmem flushed ${folded.foldedCount} tool result(s), reclaiming ~${folded.reclaimedTokens.toLocaleString()} tokens.`,
             "info",
           );
           return;

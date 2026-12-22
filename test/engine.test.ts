@@ -51,7 +51,7 @@ function generateFileLines(prefix: string, lineCount: number, lineWidth = 80): s
 
 describe("VirtualContextEngine", () => {
   it("preserves byte-for-byte prefix invariance across 10 turns below break-even threshold", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-prefix-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-prefix-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "prefix-invariance",
@@ -103,7 +103,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("flushes all eligible cold items in one batch once break-even triggers and stays invariant afterwards", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-batch-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-batch-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "batch-flush",
@@ -174,7 +174,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("supports cache-safe fault pinning via read_ref without mutating historical folded handles", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-pin-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-pin-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "fault-pinning",
@@ -280,7 +280,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("never folds isError tool results or messages inside the hot window, even in forceBatchFold", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-safety-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-safety-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "safety-exemptions",
@@ -355,7 +355,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("exports and restores checkpoints deterministically across reloads", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ckpt-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ckpt-"));
     try {
       const engine1 = new VirtualContextEngine({
         sessionId: "checkpoint-session",
@@ -406,7 +406,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("detects duplicate-read faults when a folded file is re-read directly and pins without mutating history", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-dup-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-dup-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "dup-read-fault",
@@ -468,7 +468,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("prevents emergency-fold thrashing when cold savings are below minBatchTokens", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-emg-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-emg-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "emergency-thrash-guard",
@@ -512,7 +512,7 @@ describe("VirtualContextEngine", () => {
 
 
   it("counts tool-definition tokens and Pi's measured count, never the chars/4 estimate alone", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-tooltokens-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-tooltokens-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "tool-tokens",
@@ -571,7 +571,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("bounds hot window by token budget on tight windows so large payloads do not starve folding", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-hotcap-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-hotcap-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "hot-window-cap",
@@ -622,7 +622,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("folds more deeply to 15% hot window on forced hard-ceiling flushes while keeping minHotWindowTurns", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-deep-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-deep-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "deep-ceiling-flush",
@@ -679,7 +679,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("defers disk writes until fold so errors, hot payloads, and pre-redaction secrets never touch disk", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-lazy-write-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-lazy-write-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "lazy-write",
@@ -732,7 +732,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("enforces checkpoint sessionId equality and floors nextRefSeq from disk across branch switches", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-branch-restore-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-branch-restore-"));
     try {
       const engineA = new VirtualContextEngine({
         sessionId: "session-alpha",
@@ -809,7 +809,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("caps pageInAndPin output at maxReadRefBytes with pagination instructions", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-readcap-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-readcap-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "read-cap",
@@ -851,7 +851,7 @@ describe("VirtualContextEngine", () => {
   });
 
   it("preserves mid-conversation system messages untouched and recovers toolCall metadata after reload", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-sys-recover-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-sys-recover-"));
     try {
       const engine = new VirtualContextEngine({
         sessionId: "sys-recover",

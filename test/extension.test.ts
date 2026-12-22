@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { VirtualContextStore } from "../src/core/store.ts";
-import piVctxExtension, {
+import piVmemExtension, {
   formatAutoFlushNotification,
   formatFlushReason,
   estimateToolTokens,
@@ -117,7 +117,7 @@ function createMockHarness(options: MockHarnessOptions) {
     },
   } as unknown as ExtensionContext;
 
-  piVctxExtension(pi);
+  piVmemExtension(pi);
 
   return {
     pi,
@@ -225,16 +225,16 @@ describe("automatic flush notifications and context_with_system", () => {
 
     assert.equal(
       formatAutoFlushNotification(1, 5200, "break_even"),
-      `⚡ pi-vctx folded 1 tool result (~${(5200).toLocaleString()} tokens reclaimed, break-even)`,
+      `⚡ pi-vmem folded 1 tool result (~${(5200).toLocaleString()} tokens reclaimed, break-even)`,
     );
     assert.equal(
       formatAutoFlushNotification(80, 104768, "hard_ceiling"),
-      `⚡ pi-vctx folded 80 tool results (~${(104768).toLocaleString()} tokens reclaimed, safety ceiling)`,
+      `⚡ pi-vmem folded 80 tool results (~${(104768).toLocaleString()} tokens reclaimed, safety ceiling)`,
     );
   });
 
   it("notifies once on automatic flush when UI is available, preserves system messages, and stays silent on subsequent non-flush turns", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-notify-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-notify-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -261,7 +261,7 @@ describe("automatic flush notifications and context_with_system", () => {
       assert.equal(harness.notifications[0]!.level, "info");
       assert.match(
         harness.notifications[0]!.message,
-        /^⚡ pi-vctx folded \d+ tool results? \(~[\d,]+ tokens reclaimed, (?:break-even|safety ceiling|local high-water)\)$/,
+        /^⚡ pi-vmem folded \d+ tool results? \(~[\d,]+ tokens reclaimed, (?:break-even|safety ceiling|local high-water)\)$/,
       );
 
       // Next turn with no new flush must not re-notify.
@@ -278,7 +278,7 @@ describe("automatic flush notifications and context_with_system", () => {
   });
 
   it("does not call ctx.ui.notify when hasUI is false", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-headless-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-headless-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -306,7 +306,7 @@ describe("automatic flush notifications and context_with_system", () => {
 
 describe("extension integration hooks (read_ref, compaction, rehydration, calibration, toggles)", () => {
   it("executes read_ref with byte cap, pagination, manifest view, and checkpoint pinning", async () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-readref-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-readref-"));
     try {
       await withEnv({ VCTX_READ_REF_MAX_BYTES: "512" }, async () => {
         const harness = createMockHarness({
@@ -343,7 +343,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   });
 
   it("returns a deterministic compaction when folding cannot clear the ceiling", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-det-compact-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-det-compact-"));
     try {
       const harness = createMockHarness({ cwd: tempDir, sessionId: "det-compact", hasUI: false, contextWindow: 40_000 });
       const preparation = {
@@ -371,7 +371,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.equal(res!.compaction!.firstKeptEntryId, "entry-keep-1", "keeps Pi's cut");
       assert.equal(res!.compaction!.tokensBefore, 120_000, "reports Pi's measured count");
       assert.ok(String(res!.compaction!.summary).includes("fix the compaction deadlock"));
-      assert.equal((res!.compaction!.details as { compactor: string }).compactor, "pi-vctx");
+      assert.equal((res!.compaction!.details as { compactor: string }).compactor, "pi-vmem");
       assert.equal(checkpointCount(harness), 0, "no checkpoint entry on the pass-through path");
 
       // delegate mode reproduces Pi's own compaction byte-for-byte
@@ -393,7 +393,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   });
 
   it("handles session_before_compact Cases A, B, C, deterministic manual/retry, and VCTX_INTERCEPT_COMPACT=0", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-compact-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-compact-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -428,7 +428,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
             "entry-keep",
             `${reason}/retry=${willRetry} must use Pi's own cut`,
           );
-          assert.equal(res?.compaction?.details?.compactor, "pi-vctx", `${reason} must be deterministic`);
+          assert.equal(res?.compaction?.details?.compactor, "pi-vmem", `${reason} must be deterministic`);
         }
       }
       // No preparation at all -> nothing to summarize, fall through to Pi.
@@ -493,7 +493,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   });
 
   it("never cancels compaction on its own estimate: Pi's tokensBefore decides, folding must clear it", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-deadlock-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-deadlock-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -557,7 +557,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   });
 
   it("appends the read_ref guideline only while codemode is active, and counts tool schemas", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-codemode-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-codemode-"));
     try {
       const inactive = createMockHarness({ cwd: tempDir, sessionId: "cm-off", hasUI: false });
       const off = { systemPromptOptions: { promptGuidelines: [] as string[] } };
@@ -585,7 +585,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
 
 
   it("rehydrates safely across session_start/session_tree, ignores foreign checkpoints, and prunes expired sessions", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-rehydrate-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-rehydrate-"));
     try {
       const storageRoot = path.join(tempDir, ".pi", "vctx");
       // Create an expired session older than 7 days.
@@ -643,7 +643,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   });
 
   it("calibrates charsPerToken from message content rather than inflated JSON payloads in local mode", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-calib-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-calib-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -692,7 +692,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   });
 
   it("supports VCTX_HSA_EMPTY_WRAP=0 and never crashes before_provider_request if metrics path is a symlink", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-toggles-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-toggles-"));
     try {
       withEnv({ VCTX_HSA_EMPTY_WRAP: "0" }, () => {
         const harness = createMockHarness({
@@ -1036,7 +1036,7 @@ describe("decision journal", () => {
     assert.equal(entries.length, 1, "exactly one journal entry");
     const data = entries[0]!.data as Record<string, unknown>;
     assert.equal(data.kind, "compact");
-    assert.equal(data.compactor, "pi-vctx");
+    assert.equal(data.compactor, "pi-vmem");
     assert.equal(data.reason, "threshold");
     assert.equal(data.tokensBefore, 120_000);
     assert.ok((data.summaryChars as number) > 0, "summary was written");

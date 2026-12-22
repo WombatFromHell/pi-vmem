@@ -1,13 +1,13 @@
-# pi-vctx
+# pi-vmem
 
-[![npm version](https://img.shields.io/npm/v/pi-vctx?style=flat-square&logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/pi-vctx) [![Pi Catalog](https://img.shields.io/badge/Pi-Catalog-2563EB?style=flat-square)](https://pi.dev/packages/pi-vctx)
+[![npm version](https://img.shields.io/npm/v/pi-vmem?style=flat-square&logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/pi-vmem) [![Pi Catalog](https://img.shields.io/badge/Pi-Catalog-2563EB?style=flat-square)](https://pi.dev/packages/pi-vmem)
 
-![pi-vctx: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](https://raw.githubusercontent.com/nethangabrielb/pi-vctx/main/pi-vctx.png)
+![pi-vmem: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](https://raw.githubusercontent.com/nethangabrielb/pi-vmem/main/pi-vmem.png)
 
 A cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent`. The core
 (`src/core/`) is Pi-agnostic TypeScript; `src/index.ts` is a thin adapter over Pi's extension API.
 
-pi-vctx treats the context window like an OS virtual-memory hierarchy governed by KV-prefix-cache
+pi-vmem treats the context window like an OS virtual-memory hierarchy governed by KV-prefix-cache
 economics. Cold tool output is paged out behind compact handles when — and only when — the cache
 math says the recompute pays for itself, and compaction is deterministic: no model call, ever.
 
@@ -41,14 +41,14 @@ Architecture, algorithms and the invariants that hold the design together live i
 
 ```bash
 mkdir -p ~/.pi/agent/extensions
-ln -sfn /path/to/pi-vctx ~/.pi/agent/extensions/pi-vctx
+ln -sfn /path/to/pi-vmem ~/.pi/agent/extensions/pi-vmem
 ```
 
-Or ad hoc: `pi -e /path/to/pi-vctx/src/index.ts`. Keep `.pi/` in `.gitignore` so session refs stay
+Or ad hoc: `pi -e /path/to/pi-vmem/src/index.ts`. Keep `.pi/` in `.gitignore` so session refs stay
 untracked.
 
 Zero configuration works. Optional overrides, in descending precedence: **env > config file >
-defaults**. The file is `~/.pi/agent/pi-vctx-config.json` (`VCTX_CONFIG_PATH` to move it); unknown
+defaults**. The file is `~/.pi/agent/pi-vmem-config.json` (`VCTX_CONFIG_PATH` to move it); unknown
 keys are ignored and an unparseable file falls back to defaults with one warning.
 
 | key                              | env                              | default                                 | meaning                                                                                 |
@@ -78,7 +78,7 @@ In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstu
 > Pi's own measured `preparation.tokensBefore`, minus `0.8 *` reclaimable tokens, lands under the
 > ceiling. It never cancels on its own `chars/token` estimate, and `manual` / `willRetry` never
 > cancel. Because `{ cancel: true }` short-circuits later `session_before_compact` handlers,
-> pre-compaction side-effect extensions (e.g. `memory-flush`) should load **after** pi-vctx, or set
+> pre-compaction side-effect extensions (e.g. `memory-flush`) should load **after** pi-vmem, or set
 > `VCTX_INTERCEPT_COMPACT=0`.
 
 ## Commands & tools

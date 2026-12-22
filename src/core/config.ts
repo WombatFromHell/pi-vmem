@@ -145,7 +145,7 @@ function pick<T>(envRaw: string | undefined, fileValue: unknown, allowed: readon
   return fallback;
 }
 
-/** Tolerant parse of `pi-vctx-config.json`. Unknown keys are ignored; bad values are dropped. */
+/** Tolerant parse of `pi-vmem-config.json`. Unknown keys are ignored; bad values are dropped. */
 export function parseVctxConfig(raw: string | undefined): VctxFileConfig {
   if (!raw?.trim()) return {};
   let parsed: unknown;

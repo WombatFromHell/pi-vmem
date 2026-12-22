@@ -34,7 +34,7 @@ import { sliceTextLines, VirtualContextStore } from "../src/core/store.ts";
 
 describe("VirtualContextStore security, immutability, and bounds", () => {
   it("enforces 0o700 directory modes, 0o600 file modes, and write-once immutability by default", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-store-perms-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-store-perms-"));
     try {
       const storageRoot = path.join(tempDir, "vctx");
       const store = new VirtualContextStore(storageRoot, "perm-session");
@@ -60,7 +60,7 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
   });
 
   it("blocks symlink traversal on storageRoot, sessionDir, refsDir, and ref target files", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-store-symlink-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-store-symlink-"));
     try {
       const outsideDir = path.join(tempDir, "outside");
       mkdirSync(outsideDir, { recursive: true });
@@ -110,7 +110,7 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
   });
 
   it("scans disk for highest existing ref sequence via getMaxRefSeq", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-store-seq-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-store-seq-"));
     try {
       const store = new VirtualContextStore(tempDir, "seq-session");
       assert.equal(store.getMaxRefSeq(), 0);
@@ -151,7 +151,7 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
   });
 
   it("prunes expired sessions while preserving active, recent, and symlinked entries", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-store-prune-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-store-prune-"));
     try {
       const storageRoot = path.join(tempDir, "vctx");
       const outsideDir = path.join(tempDir, "outside-keep");
