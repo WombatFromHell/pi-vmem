@@ -906,3 +906,48 @@ describe("VirtualContextEngine", () => {
     }
   });
 });
+
+describe("proven savings", () => {
+  const runtime = { contextWindow: 200_000, provider: "anthropic" };
+  const config = (sessionId: string, storageRoot: string) =>
+    ({ sessionId, storageRoot, hotWindowTurns: 3, minBatchTokens: 20_000,
+       estimatedRemainingTurns: 12, cachePriceRatio: 0.1 }) as never;
+
+  const coldTurns = (idFor: (turn: number) => string, turns = 10): TestMessage[] => {
+    const messages: TestMessage[] = [makeUser("Audit the repository", 1)];
+    for (let turn = 1; turn <= turns; turn++) {
+      const text = generateFileLines(`file_${turn}`, 200, 60);
+      messages.push(makeAssistant(`Reading file_${turn}.ts`, turn * 10));
+      messages.push(makeToolResult(idFor(turn), "read", text, turn * 10 + 1));
+    }
+    return messages;
+  };
+
+  it("counts a duplicated tool call once", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-proven-"));
+    try {
+      const engine = new VirtualContextEngine(config("proven-dup", tempDir));
+      // Turns 8-10 reuse turn 1's tool call id: 10 results, 8 distinct artifacts.
+      const result = engine.projectMessages(coldTurns((t) => (t >= 8 ? "tc_1" : `tc_${t}`)), runtime);
+      assert.ok(result.didFlush, "the batch folds");
+      assert.equal(result.foldedInBatch, 7, "a repeated tool call id yields one artifact");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("claims nothing for results that already read as their handles", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-proven-"));
+    try {
+      const engine = new VirtualContextEngine(config("proven-handle", tempDir));
+      const first = engine.projectMessages(coldTurns((t) => `tc_${t}`), runtime);
+      assert.ok(first.foldedInBatch > 0, "the cold batch folds");
+
+      const replay = [...(first.messages as unknown as TestMessage[]), makeAssistant("later", 999)];
+      const second = engine.projectMessages(replay, runtime);
+      assert.equal(second.reclaimedTokens, 0, "already-folded results claim nothing");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});

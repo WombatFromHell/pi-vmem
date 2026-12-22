@@ -770,6 +770,7 @@ export class VirtualContextEngine {
       minHotTurns: this.config.minHotWindowTurns,
     });
     const candidates: ColdCandidate[] = [];
+    const seenToolCallIds = new Set<string>();
     let recoveredToolInputs: Map<string, { name?: string; input: Record<string, unknown> }> | undefined;
 
     for (let i = 0; i < hotStartIndex; i++) {
@@ -823,6 +824,17 @@ export class VirtualContextEngine {
       if (this.pinnedArtifacts.has(artifactKey)) {
         continue;
       }
+
+      // Prove the saving before claiming it: a tool call seen twice in one projection
+      // maps to one artifact, and a result that already reads as its own handle has
+      // nothing left to reclaim. Both used to be counted as fresh savings.
+      if (seenToolCallIds.has(msg.toolCallId)) {
+        continue;
+      }
+      if (this.foldedMap[msg.toolCallId] === text) {
+        continue;
+      }
+      seenToolCallIds.add(msg.toolCallId);
 
       const estimatedTokens = estimateTextTokens(text, charsPerToken);
       if (estimatedTokens < this.config.minFoldableTokens) {
