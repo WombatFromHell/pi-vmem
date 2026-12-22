@@ -806,6 +806,25 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
         1,
         `expected exactly one stall warning, got ${JSON.stringify(harness.notifications)}`,
       );
+
+      // Real progress re-arms the guard: a later stall episode warns again.
+      harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation: { tokensBefore: tokensBefore - 1 },
+      });
+      for (const _ of [1, 2]) {
+        harness.emit("session_before_compact", {
+          reason: "threshold",
+          willRetry: false,
+          preparation: { tokensBefore },
+        });
+      }
+      assert.equal(
+        harness.notifications.filter((n) => /without shrinking the context/i.test(n.message)).length,
+        2,
+        "a new stall episode after progress must warn again",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

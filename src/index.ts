@@ -470,9 +470,10 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     const active = ensureEngine(ctx);
     const runtimeInfo = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
     const messages = ctx.sessionManager.buildSessionProjection().messages;
-    // Pi's measured pre-compaction count is the only authority for "are we over the line";
-    // vctx's chars/4 estimate only says how much folding could reclaim. Cancelling on the
-    // estimate alone is what wedged the session: every turn cancelled, nothing ever shrank.
+    // Pi's own pre-compaction count is the only authority for "are we over the line"; it is the
+    // number Pi's threshold rule uses. vctx's chars/4 estimate only says how much folding could
+    // reclaim. Cancelling on the estimate alone is what wedged the session: every turn cancelled,
+    // nothing ever shrank.
     const estimate = active.canEmergencyFold(
       messages,
       runtimeInfo,
@@ -481,14 +482,15 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
 
     // Nothing eligible, or folding cannot clear Pi's count -> let Pi compact.
     if (!estimate.canFold) {
-      // Loop guard: a pass-through at the same measured count means compaction ran and
-      // reclaimed nothing. Compaction is lossy, so warn once instead of looping silently.
+      // Loop guard: a pass-through at the same count means compaction ran and reclaimed nothing.
+      // Compaction is lossy, so warn once per stall episode instead of looping silently.
       const before = event.preparation?.tokensBefore;
       if (typeof before === "number" && before > 0) {
         compactionNoProgress =
           lastPassedTokensBefore !== undefined && before >= lastPassedTokensBefore
             ? compactionNoProgress + 1
             : 0;
+        if (compactionNoProgress === 0) stallWarned = false; // real progress re-arms the guard
         lastPassedTokensBefore = before;
       }
       if (compactionNoProgress >= 1 && !stallWarned) {
