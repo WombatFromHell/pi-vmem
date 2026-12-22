@@ -37,8 +37,8 @@
     "build": "tsc",
     "lint": "node scripts/check-mermaid.mjs && prettier --check \"**/*.md\" && tsc --noEmit",
     "format": "prettier --write \"**/*.md\"",
+    "link": "mkdir -p \"$HOME/.pi/agent/extensions\" && ln -sfn \"$PWD\" \"$HOME/.pi/agent/extensions/pi-vmem\" && echo \"linked -> $HOME/.pi/agent/extensions/pi-vmem\"",
     "dev": "tsc --watch --noEmit",
-    "install": "mkdir -p \"$HOME/.pi/agent/extensions\" && ln -sfn \"$PWD\" \"$HOME/.pi/agent/extensions/pi-vmem\" && echo \"linked -> $HOME/.pi/agent/extensions/pi-vmem\"",
     "bench:tier1": "node bench/tier1-replay.ts",
     "bench:tier2": "node bench/tier2-live-ab.ts"
   },

@@ -41,7 +41,7 @@ pi install git:github.com/WombatFromHell/pi-vmem
 
 Restart Pi to load it. Keep `.pi/` in `.gitignore` so session refs stay untracked.
 
-Hacking on pi-vmem instead? `pnpm run install` symlinks this checkout into
+Hacking on pi-vmem instead? `pnpm run link` symlinks this checkout into
 `~/.pi/agent/extensions/pi-vmem`, so Pi runs your working copy: restart Pi after each pull.
 
 Zero configuration works. Optional overrides, in descending precedence: **env > config file >
@@ -103,7 +103,7 @@ See [bench/BENCHMARK.md](bench/BENCHMARK.md) for the verified scorecards.
 
 ```bash
 pnpm install          # Node >= 22.19, pnpm 12 (pinned by packageManager)
-pnpm run install      # symlink this checkout into ~/.pi/agent/extensions/pi-vmem
+pnpm run link         # symlink this checkout into ~/.pi/agent/extensions/pi-vmem
 pnpm run lint         # mermaid syntax + prettier check + strict tsc
 pnpm run format       # prettier --write over all markdown
 pnpm test             # node --test test/*.test.ts

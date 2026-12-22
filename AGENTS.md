@@ -7,7 +7,9 @@
 - `pnpm run format`: prettier `--write` over all markdown
 - `pnpm test`: run unit test suite (`node --test test/*.test.ts`, requires Node >=22.19)
 - `pnpm run build`: emit JS + `.d.ts` into `dist/`
-- `pnpm run install`: dev-only, symlinks this checkout into `~/.pi/agent/extensions/pi-vmem` (npm lifecycle name, so a plain `pnpm install` links it too)
+- `pnpm run link`: dev-only, symlinks this checkout into `~/.pi/agent/extensions/pi-vmem`. Must not be
+  named `install`: that is a package-manager lifecycle hook, so a plain `pnpm install` would run it and
+  register a second copy of the extension, which collides on tool names.
 - `pnpm run bench:tier1`: offline own-cache economics replay (`bench/tier1-replay.ts`)
 
 ## Non-Negotiable Invariants
