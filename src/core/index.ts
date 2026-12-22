@@ -1,5 +1,6 @@
 export * from "./config.ts";
 export * from "./compaction-summary.ts";
+export * from "./rank.ts";
 export * from "./types.ts";
 export * from "./hsa.ts";
 export * from "./store.ts";

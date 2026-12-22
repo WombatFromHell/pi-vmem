@@ -1,3 +1,4 @@
+import { extractBlocks, selectBlocks } from "./rank.ts";
 import type { VctxMessageLike } from "./types.ts";
 
 /**
@@ -15,6 +16,7 @@ const MAX_STATE_MESSAGES = 4;
 const MAX_STATE_CHARS = 240;
 const MAX_PAGED_HANDLES = 40;
 const MAX_FILE_LIST = 60;
+const ANCHOR_BUDGET_CHARS = 1200;
 
 /**
  * Summary budget scales with transcript size (pi-vcc's ranked-brief shape):
@@ -103,9 +105,12 @@ export function buildDeterministicSummary(input: DeterministicSummaryInput): str
     if (message.role === "assistant" && text.trim().length > 0) state.push(text.trim());
   }
 
-  const anchors = [...toolCounts.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, count]) => `- ${name}: ${count} call${count === 1 ? "" : "s"}`);
+  // Ranked, not counted: pi-vcc measured that *which* blocks survive is what
+  // keeps a compacted session on task, so commands are selected under a
+  // sub-budget by score instead of being tallied.
+  const anchors = selectBlocks(extractBlocks(messagesToSummarize), ANCHOR_BUDGET_CHARS).map(
+    (block) => `- ${block.kind}: ${clip(block.text.replace(/\s+/g, " "), 160)}`,
+  );
 
   const stateLines = state.slice(-MAX_STATE_MESSAGES).map((text) => `- ${clip(text.replace(/\s+/g, " "), MAX_STATE_CHARS)}`);
   if (isSplitTurn && turnPrefixMessages.length > 0) stateLines.push(`- Turn prefix carried: ${turnPrefixMessages.length} message(s).`);
