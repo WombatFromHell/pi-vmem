@@ -6,3 +6,12 @@
 # notice — nothing at runtime depends on it — so it stays blocked.
 allowBuilds:
   protobufjs: false
+
+# Mute one install warning we cannot act on. Path: pi-coding-agent > pi-agent-core >
+# pi-ai > @google/genai > gaxios > node-fetch > formdata-polyfill > fetch-blob >
+# node-domexception. Every published version of node-domexception is deprecated in
+# favour of the platform's native DOMException, which Node >= 22.19 has, so there is
+# no version to upgrade to and no way to drop it (fetch-blob imports it at load).
+# Remove this once the upstream chain stops depending on node-fetch.
+allowedDeprecatedVersions:
+  node-domexception: "1.0.0"
