@@ -90,11 +90,16 @@ async function runCompact(file: string): Promise<{ ok: boolean; error?: string }
           clearTimeout(timer);
           resolve({ ok: event.success === true, error: event.error ? JSON.stringify(event.error) : undefined });
         }
+        // Readiness gate: only ask to compact once the RPC loop answers, so a slow start cannot
+        // race ahead of the session restore and report an empty branch.
+        if (event.type === "response" && event.command === "get_state") {
+          child.stdin.write(`${JSON.stringify({ type: "compact", id: "c1" })}\n`);
+        }
       }
     });
   });
 
-  child.stdin.write(`${JSON.stringify({ type: "compact", id: "c1" })}\n`);
+  child.stdin.write(`${JSON.stringify({ type: "get_state", id: "s0" })}\n`);
   const result = await done;
   child.kill();
   return result;
