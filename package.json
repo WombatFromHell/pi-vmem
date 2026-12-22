@@ -27,9 +27,11 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "test": "node --test test/*.test.ts",
+    "build": "tsc",
+    "docs:check": "node scripts/check-mermaid.mjs && npx --yes prettier --check \"**/*.md\"",
+    "docs:format": "npx --yes prettier --write \"**/*.md\"",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "dev": "tsc --watch --noEmit",
     "bench:tier1": "node bench/tier1-replay.ts",
     "bench:tier2": "node bench/tier2-live-ab.ts"
@@ -46,6 +48,8 @@
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@types/node": "^22.19.0",
+    "happy-dom": "^21.0.4",
+    "mermaid": "^12.2.0",
     "typebox": "^1.3.27",
     "typescript": "^5.8.0"
   }

@@ -51,24 +51,24 @@ Zero configuration works. Optional overrides, in descending precedence: **env > 
 defaults**. The file is `~/.pi/agent/pi-vctx-config.json` (`VCTX_CONFIG_PATH` to move it); unknown
 keys are ignored and an unparseable file falls back to defaults with one warning.
 
-| key | env | default | meaning |
-|---|---|---|---|
-| `mode` | `VCTX_MODE` | `auto` | gate mode: `auto`, `api`, `local` |
-| `contextWindow` | `VCTX_CONTEXT_WINDOW` | model's | caps the effective window (`model.contextWindow - compaction.reserveTokens` when unset) |
-| `hotWindowTurns` | `VCTX_HOT_WINDOW` | `8` | protected recent turns (capped at `30%` of window, `15%` on forced flushes, floor `2`) |
-| `minBatchTokens` | `VCTX_MIN_BATCH_TOKENS` | adaptive (`35%` of window, `[4k, 20k]`) | smallest cold batch worth its invalidation |
-| `minimumRequestsSinceCompaction` | `VCTX_MIN_REQUESTS_BETWEEN` | `2` | requests between folds; an imminent ceiling or emergency compaction ignores it |
-| `firstCompactionRequestScale` | `VCTX_FIRST_FOLD_SCALE` | `2` | horizon multiplier before the first fold (no cache debt yet) |
-| `estimatedRemainingTurns` | `VCTX_ESTIMATED_REMAINING_TURNS` | `12` | fallback horizon `R` before anything is measured |
-| `cachePriceRatio` | `VCTX_CACHE_PRICE_RATIO` | derived | cache read/write price ratio `c` (`w` from `model.cost.cacheWrite`) |
-| `hardCeilingRatio` | `VCTX_HARD_CEILING` | `0.80` | safety ceiling; imminent-overflow bypass at `0.95` |
-| `localHighWaterRatio` | `VCTX_LOCAL_HIGH_WATER` | `0.65` | local fixed-KV gate; same `0.95` bypass |
-| `maxReadRefBytes` | `VCTX_READ_REF_MAX_BYTES` | `32768` | bytes per `read_ref` call before paginating (`0` disables) |
-| `retentionDays` | `VCTX_RETENTION_DAYS` | `7` | prune expired session dirs on `session_start` (`0` disables) |
-| `enableHsaEmptyWrap` | `VCTX_HSA_EMPTY_WRAP` | `true` | wrap silent empty search results |
-| `skipCustomTypes` | `VCTX_SKIP_CUSTOM_TYPES` | `[]` | customTypes excluded from summaries |
-| `compaction.enabled` | `VCTX_INTERCEPT_COMPACT` | `true` | master switch for `session_before_compact` |
-| `compaction.mode` | `VCTX_COMPACTION` | `vctx` | `vctx` = deterministic summary, `delegate` = Pi's own |
+| key                              | env                              | default                                 | meaning                                                                                 |
+| -------------------------------- | -------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| `mode`                           | `VCTX_MODE`                      | `auto`                                  | gate mode: `auto`, `api`, `local`                                                       |
+| `contextWindow`                  | `VCTX_CONTEXT_WINDOW`            | model's                                 | caps the effective window (`model.contextWindow - compaction.reserveTokens` when unset) |
+| `hotWindowTurns`                 | `VCTX_HOT_WINDOW`                | `8`                                     | protected recent turns (capped at `30%` of window, `15%` on forced flushes, floor `2`)  |
+| `minBatchTokens`                 | `VCTX_MIN_BATCH_TOKENS`          | adaptive (`35%` of window, `[4k, 20k]`) | smallest cold batch worth its invalidation                                              |
+| `minimumRequestsSinceCompaction` | `VCTX_MIN_REQUESTS_BETWEEN`      | `2`                                     | requests between folds; an imminent ceiling or emergency compaction ignores it          |
+| `firstCompactionRequestScale`    | `VCTX_FIRST_FOLD_SCALE`          | `2`                                     | horizon multiplier before the first fold (no cache debt yet)                            |
+| `estimatedRemainingTurns`        | `VCTX_ESTIMATED_REMAINING_TURNS` | `12`                                    | fallback horizon `R` before anything is measured                                        |
+| `cachePriceRatio`                | `VCTX_CACHE_PRICE_RATIO`         | derived                                 | cache read/write price ratio `c` (`w` from `model.cost.cacheWrite`)                     |
+| `hardCeilingRatio`               | `VCTX_HARD_CEILING`              | `0.80`                                  | safety ceiling; imminent-overflow bypass at `0.95`                                      |
+| `localHighWaterRatio`            | `VCTX_LOCAL_HIGH_WATER`          | `0.65`                                  | local fixed-KV gate; same `0.95` bypass                                                 |
+| `maxReadRefBytes`                | `VCTX_READ_REF_MAX_BYTES`        | `32768`                                 | bytes per `read_ref` call before paginating (`0` disables)                              |
+| `retentionDays`                  | `VCTX_RETENTION_DAYS`            | `7`                                     | prune expired session dirs on `session_start` (`0` disables)                            |
+| `enableHsaEmptyWrap`             | `VCTX_HSA_EMPTY_WRAP`            | `true`                                  | wrap silent empty search results                                                        |
+| `skipCustomTypes`                | `VCTX_SKIP_CUSTOM_TYPES`         | `[]`                                    | customTypes excluded from summaries                                                     |
+| `compaction.enabled`             | `VCTX_INTERCEPT_COMPACT`         | `true`                                  | master switch for `session_before_compact`                                              |
+| `compaction.mode`                | `VCTX_COMPACTION`                | `vctx`                                  | `vctx` = deterministic summary, `delegate` = Pi's own                                   |
 
 In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstudio`, `basalt`,
 `localhost`, `127.0.0.1`, and zero-cost LAN/Tailscale endpoints such as `192.168.x.x`, `10.x.x.x`,
@@ -109,12 +109,14 @@ npm run typecheck   # strict tsc --noEmit
 npm test            # node --test test/*.test.ts (Node >= 22.19)
 npm run build       # JS + .d.ts into dist/
 npm run bench:tier1 # offline own-cache economics replay
+npm run docs:check  # mermaid syntax + prettier over all markdown
+npm run docs:format # prettier --write over all markdown
 ```
 
 ## Research foundation
 
 Folio (`arXiv:2611.16627`), Context Has a Price (`arXiv:2611.22238`), Pichay (`arXiv:2603.09023`),
-the UCSD masking study (`arXiv:2606.00408`) and *How Fast Do Agents Rot?* (`arXiv:2609.01660`), and
+the UCSD masking study (`arXiv:2606.00408`) and _How Fast Do Agents Rot?_ (`arXiv:2609.01660`), and
 the Harness Sensitivity Audit (`arXiv:2612.06911`).
 
 ## License

@@ -12,11 +12,11 @@ Every result below was measured on the **final codebase** (`hotWindowMaxRatio = 
 
 ## 2. Tier 1: Real Long-Horizon Pi Sessions (6 Sessions, 190 to 326 Turns, 166k to 368k Peak)
 
-| Pricing Regime | Vanilla (Unfolded) | Naive Rolling Masking | `pi-vctx` (Default) | `pi-vctx` Warm Cache Hit |
-| --- | ---: | ---: | ---: | ---: |
-| **Anthropic 10x (`c=0.10, w=1.25`)** | 28,897,645 | 19,175,426 (-33.6%, 838 flushes) | **17,799,909 (-38.4% vs. vanilla, -7.2% vs. rolling)** | **97.4% - 99.1%** (1-3 flushes/session) |
-| **Standard 10x (`c=0.10, w=1.00`)** | 28,457,749 | 17,052,204 (-40.1%, 838 flushes) | **17,213,695 (-39.5% vs. vanilla)** | **97.4% - 99.1%** (1-3 flushes/session) |
-| **DeepSeek 50x (`c=0.02, w=1.00`)** | 7,099,216 | 10,204,753 (**+43.7%**, 838 flushes) | **5,557,154 (-21.7% vs. vanilla, -45.5% vs. rolling)** | **97.8% - 99.0%** (1-2 flushes/session) |
+| Pricing Regime                       | Vanilla (Unfolded) |                Naive Rolling Masking |                                    `pi-vctx` (Default) |                `pi-vctx` Warm Cache Hit |
+| ------------------------------------ | -----------------: | -----------------------------------: | -----------------------------------------------------: | --------------------------------------: |
+| **Anthropic 10x (`c=0.10, w=1.25`)** |         28,897,645 |     19,175,426 (-33.6%, 838 flushes) | **17,799,909 (-38.4% vs. vanilla, -7.2% vs. rolling)** | **97.4% - 99.1%** (1-3 flushes/session) |
+| **Standard 10x (`c=0.10, w=1.00`)**  |         28,457,749 |     17,052,204 (-40.1%, 838 flushes) |                    **17,213,695 (-39.5% vs. vanilla)** | **97.4% - 99.1%** (1-3 flushes/session) |
+| **DeepSeek 50x (`c=0.02, w=1.00`)**  |          7,099,216 | 10,204,753 (**+43.7%**, 838 flushes) | **5,557,154 (-21.7% vs. vanilla, -45.5% vs. rolling)** | **97.8% - 99.0%** (1-2 flushes/session) |
 
 ---
 
@@ -24,17 +24,18 @@ Every result below was measured on the **final codebase** (`hotWindowMaxRatio = 
 
 Workload (`compaction-gauntlet`): 3 early spec files containing 6 exact non-guessable production constants + 14 bulky service modules (~95k raw tokens if read in full) + cross-file config sync verified by `node --test` (`360s` per-run timeout).
 
-| Provider / Model | Window / Auto `c, w` | Arm | Result | Turns | LLM Compactions (Pause) | Prov Warm Hit | Own-Cache Hit | Uncached In | Cache Read | Cost (USD) | Wall (p95) |
-| --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `commandcode` / `deepseek/deepseek-v4.1-flash` (`low`) | `1,000,000` / `0.02, 1.00` | `vanilla` | **TIMEOUT** | 15 | 2 (37.1s) | 65.1% | n/a | 111,171 | 202,240 | $0.02126 | 360.1s (15.5s) |
-| `commandcode` / `deepseek/deepseek-v4.1-flash` (`low`) | `1,000,000` / `0.02, 1.00` | `pi-vctx` | **PASS** | 22 | **0 (0.0s)** | 61.7% | 52.6% | 200,342 | 318,208 | $0.03350 | **197.0s** (20.0s) |
-| `commandcode` / `z-ai/glm-5.3-flash` (`low`) | `1,048,576` / `0.20, 1.00` | `vanilla` | PASS | 21 | 3 (36.9s) | 68.4% | n/a | 142,129 | 301,280 | $0.03455 | 91.0s (3.4s) |
-| `commandcode` / `z-ai/glm-5.3-flash` (`low`) | `1,048,576` / `0.20, 1.00` | `pi-vctx` | **PASS** | 21 | **0 (0.0s)** | 60.7% | 49.1% | 180,000 | 273,280 | $0.03591 | **52.0s** (3.7s) |
-| `openai-codex` / `gpt-6.3-astra` (`medium`) | `272,000` / `0.05, 1.25` | `vanilla` | PASS | 23 | 0 (0.0s) | 96.6% | n/a | 5,596 | 90,440 | $0.12074 | 64.7s (4.7s) |
-| `openai-codex` / `gpt-6.3-astra` (`medium`) | `272,000` / `0.05, 1.25` | `pi-vctx` | **PASS** | 23 | **0 (0.0s)** | **96.8%** | **96.7%** | **5,460** | 88,505 | **$0.11892** | 69.2s (**4.2s**) |
+| Provider / Model                                       | Window / Auto `c, w`       | Arm       | Result      | Turns | LLM Compactions (Pause) | Prov Warm Hit | Own-Cache Hit | Uncached In | Cache Read |   Cost (USD) | Wall (p95)         |
+| ------------------------------------------------------ | -------------------------- | --------- | ----------- | ----: | ----------------------- | ------------: | ------------: | ----------: | ---------: | -----------: | ------------------ |
+| `commandcode` / `deepseek/deepseek-v4.1-flash` (`low`) | `1,000,000` / `0.02, 1.00` | `vanilla` | **TIMEOUT** |    15 | 2 (37.1s)               |         65.1% |           n/a |     111,171 |    202,240 |     $0.02126 | 360.1s (15.5s)     |
+| `commandcode` / `deepseek/deepseek-v4.1-flash` (`low`) | `1,000,000` / `0.02, 1.00` | `pi-vctx` | **PASS**    |    22 | **0 (0.0s)**            |         61.7% |         52.6% |     200,342 |    318,208 |     $0.03350 | **197.0s** (20.0s) |
+| `commandcode` / `z-ai/glm-5.3-flash` (`low`)           | `1,048,576` / `0.20, 1.00` | `vanilla` | PASS        |    21 | 3 (36.9s)               |         68.4% |           n/a |     142,129 |    301,280 |     $0.03455 | 91.0s (3.4s)       |
+| `commandcode` / `z-ai/glm-5.3-flash` (`low`)           | `1,048,576` / `0.20, 1.00` | `pi-vctx` | **PASS**    |    21 | **0 (0.0s)**            |         60.7% |         49.1% |     180,000 |    273,280 |     $0.03591 | **52.0s** (3.7s)   |
+| `openai-codex` / `gpt-6.3-astra` (`medium`)            | `272,000` / `0.05, 1.25`   | `vanilla` | PASS        |    23 | 0 (0.0s)                |         96.6% |           n/a |       5,596 |     90,440 |     $0.12074 | 64.7s (4.7s)       |
+| `openai-codex` / `gpt-6.3-astra` (`medium`)            | `272,000` / `0.05, 1.25`   | `pi-vctx` | **PASS**    |    23 | **0 (0.0s)**            |     **96.8%** |     **96.7%** |   **5,460** |     88,505 | **$0.11892** | 69.2s (**4.2s**)   |
 
-*Note:*
-- *`google/gemini-3.8-flash` on `commandcode` returned an immediate Turn-2 upstream error on both arms during this pass and is omitted.*
+_Note:_
+
+- _`google/gemini-3.8-flash` on `commandcode` returned an immediate Turn-2 upstream error on both arms during this pass and is omitted._
 
 ### Key Takeaways
 
@@ -49,11 +50,11 @@ Workload (`compaction-gauntlet`): 3 early spec files containing 6 exact non-gues
 
 To complement the offline replays (Tier 1) and the `40k`-capped synthetic gauntlet (Tier 2), we also observed `pi-vctx` with pure default settings on an anonymized **152-turn live coding session** (`gpt-6.3-astra`, `272k` context window) in a production TypeScript application repo:
 
-| Session Phase | Turns | Provider Actual Input Tokens | Flushes | Folded Tool Results | Page Faults | LLM Compactions |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Passive growth (prefix cache intact) | 1 - 128 | up to 254,493 | 0 | 0 | 0 | 0 |
-| Single atomic batch flush | 129 | **77,243 (-69.6%)** | 1 | 80 | 0 | 0 |
-| Continued post-flush work | 130 - 152 | 77,243 -> 108,288 | 1 (no new flush) | 80 | **0** | **0** |
+| Session Phase                        | Turns     | Provider Actual Input Tokens |          Flushes | Folded Tool Results | Page Faults | LLM Compactions |
+| ------------------------------------ | --------- | ---------------------------: | ---------------: | ------------------: | ----------: | --------------: |
+| Passive growth (prefix cache intact) | 1 - 128   |                up to 254,493 |                0 |                   0 |           0 |               0 |
+| Single atomic batch flush            | 129       |          **77,243 (-69.6%)** |                1 |                  80 |           0 |               0 |
+| Continued post-flush work            | 130 - 152 |            77,243 -> 108,288 | 1 (no new flush) |                  80 |       **0** |           **0** |
 
 - **Zero premature churn:** `pi-vctx` stayed completely passive across the first 128 turns, preserving full prefix caching until the session approached the effective window ceiling.
 - **One flush replaced LLM compaction:** At turn 129, a single programmatic batch fold evicted 80 cold tool results and cut actual provider input tokens by **177,250 tokens (-69.6%)** with zero LLM compaction pause.

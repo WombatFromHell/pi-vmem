@@ -9,8 +9,8 @@ User-facing configuration lives in [README.md](./README.md); the measured result
 Every model request re-sends the whole conversation. Providers charge a prefix-cache **read** at
 roughly `c` (typically `0.1`) of the input price and a cache **write** at `w` (typically `1.0`).
 Removing tokens from the middle of a conversation invalidates everything after it, so a fold must
-save more than the rewrite it causes. pi-vctx is the policy that decides *when* that trade is worth
-it, *what* to evict, and how to bring it back losslessly — without ever calling a model.
+save more than the rewrite it causes. pi-vctx is the policy that decides _when_ that trade is worth
+it, _what_ to evict, and how to bring it back losslessly — without ever calling a model.
 
 ## 2. Module graph
 
@@ -128,10 +128,10 @@ hot window, and any artifact whose key is pinned.
 
 ### Gate math
 
-| mode | condition | meaning |
-|---|---|---|
-| `api` | `R * c * B > (w - c) * S` | `R` requests left, `c` read price, `B` cold tokens saved, `w` write price, `S` suffix tokens rewritten |
-| `local` | `coldFraction >= localHighWaterRatio` | fixed KV cache, no price signal |
+| mode    | condition                             | meaning                                                                                                |
+| ------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `api`   | `R * c * B > (w - c) * S`             | `R` requests left, `c` read price, `B` cold tokens saved, `w` write price, `S` suffix tokens rewritten |
+| `local` | `coldFraction >= localHighWaterRatio` | fixed KV cache, no price signal                                                                        |
 
 Both bypass their own threshold at `0.95` of the effective window. `c` and `w` are derived from
 `model.cost`; the effective window is `model.contextWindow - compaction.reserveTokens` plus
@@ -236,18 +236,18 @@ The full list is in [AGENTS.md](./AGENTS.md); these are the ones the code is sha
 
 `npm test` runs `node --test test/*.test.ts` (99 tests). What each layer proves:
 
-| test | proves |
-|---|---|
-| `gate.test.ts` | break-even and high-water thresholds, provider detection, estimator bounds |
-| `engine.test.ts` | prefix invariance, folding, pinning, cooldown, debt, checkpoint round-trip |
-| `horizon.test.ts` | small-sample scaling, stddev discount, window cap |
-| `debt.test.ts` | accrual, repayment, non-negativity, restart |
-| `compaction-summary.test.ts` | section order, drop ladder, determinism |
-| `rank.test.ts` | block scoring and budget selection |
-| `store.test.ts` | atomic writes, symlink defence, pagination |
-| `config.test.ts` | env > file > default precedence |
-| `no-model-calls.test.ts` | no off-turn model call anywhere in the tree |
-| `extension.test.ts` | the Pi adapter's hook wiring |
+| test                         | proves                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `gate.test.ts`               | break-even and high-water thresholds, provider detection, estimator bounds |
+| `engine.test.ts`             | prefix invariance, folding, pinning, cooldown, debt, checkpoint round-trip |
+| `horizon.test.ts`            | small-sample scaling, stddev discount, window cap                          |
+| `debt.test.ts`               | accrual, repayment, non-negativity, restart                                |
+| `compaction-summary.test.ts` | section order, drop ladder, determinism                                    |
+| `rank.test.ts`               | block scoring and budget selection                                         |
+| `store.test.ts`              | atomic writes, symlink defence, pagination                                 |
+| `config.test.ts`             | env > file > default precedence                                            |
+| `no-model-calls.test.ts`     | no off-turn model call anywhere in the tree                                |
+| `extension.test.ts`          | the Pi adapter's hook wiring                                               |
 
 Benchmarks: `npm run bench:tier1` replays recorded sessions offline; `bench/tier2-live-ab.ts` runs
 paired live A/B against vanilla Pi.
