@@ -39,6 +39,8 @@ export interface DeterministicSummaryInput {
   readonly charsPerToken?: number;
   /** Hard cap; defaults to the size-relative budget. */
   readonly maxChars?: number;
+  /** customType values excluded from summarizer input (pi-vcc parity). */
+  readonly skipCustomTypes?: readonly string[];
 }
 
 export const summaryBudgetChars = (blocks: number, charsPerToken = 4): number => {
@@ -68,7 +70,14 @@ const section = (header: string, body: string[]): string =>
   [`## ${header}`, ...body].join("\n");
 
 export function buildDeterministicSummary(input: DeterministicSummaryInput): string {
-  const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, fileOps, charsPerToken, maxChars } = input;
+  const { turnPrefixMessages, isSplitTurn, previousSummary, fileOps, charsPerToken, maxChars, skipCustomTypes } = input;
+  // Boilerplate injected per turn by other extensions is regenerated every
+  // turn, so summarizing it wastes budget. Filtering here only changes what
+  // the summary sees, never which messages Pi kept.
+  const skip = new Set(skipCustomTypes ?? []);
+  const messagesToSummarize = skip.size > 0
+    ? input.messagesToSummarize.filter((m) => !(m.customType !== undefined && skip.has(m.customType)))
+    : input.messagesToSummarize;
 
   const task = messagesToSummarize.find((m) => m.role === "user" && textOf(m.content).trim().length > 0);
   const taskLine = task ? textOf(task.content).trim() : "(no user message in the summarized range)";

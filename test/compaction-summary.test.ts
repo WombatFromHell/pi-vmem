@@ -124,7 +124,39 @@ describe("deterministic compaction summary", () => {
   });
 });
 
-describe("size-relative summary budget", () => {
+it("excludes configured customTypes from the summary input", () => {
+    const boilerplate = {
+      role: "custom",
+      customType: "auto-continue",
+      content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
+    } as unknown as VctxMessageLike;
+    const out = buildDeterministicSummary({
+      messagesToSummarize: [user("real task"), boilerplate, assistant("real answer")],
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      fileOps: fileOps([], [], []),
+      skipCustomTypes: ["auto-continue"],
+    });
+    assert.ok(!out.includes("obs_007"), "skipped message contributes nothing");
+    assert.match(out, /^## Task\nreal task$/m);
+  });
+
+  it("keeps custom messages when nothing is configured to skip", () => {
+    const boilerplate = {
+      role: "custom",
+      customType: "auto-continue",
+      content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
+    } as unknown as VctxMessageLike;
+    const out = buildDeterministicSummary({
+      messagesToSummarize: [user("real task"), boilerplate],
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      fileOps: fileOps([], [], []),
+    });
+    assert.match(out, /obs_007/);
+  });
+
+  describe("size-relative summary budget", () => {
   it("scales with the number of summarized blocks between a floor and a ceiling", () => {
     const cpt = 4;
     assert.equal(summaryBudgetChars(10, cpt), 1100 * cpt, "floor");

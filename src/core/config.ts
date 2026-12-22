@@ -15,6 +15,8 @@ export interface VctxFileConfig {
   maxReadRefBytes?: number;
   retentionDays?: number;
   contextWindow?: number;
+  /** customType values excluded from summarizer input (pi-vcc parity). */
+  skipCustomTypes?: string[];
   compaction?: { enabled?: boolean; mode?: CompactionMode };
 }
 
@@ -30,6 +32,7 @@ export interface ResolvedVctxConfig {
   maxReadRefBytes: number;
   retentionDays: number;
   contextWindow?: number;
+  skipCustomTypes: string[];
   compaction: { enabled: boolean; mode: CompactionMode };
 }
 
@@ -71,6 +74,7 @@ const ENV_KEYS: Record<ConfigKey, string> = {
   contextWindow: NUMBERS.contextWindow.env,
   "compaction.enabled": "VCTX_INTERCEPT_COMPACT",
   "compaction.mode": "VCTX_COMPACTION",
+  skipCustomTypes: "VCTX_SKIP_CUSTOM_TYPES",
   compaction: "VCTX_COMPACTION",
 };
 
@@ -110,6 +114,13 @@ function fromEnvBool(raw: string | undefined): boolean | undefined {
   return undefined;
 }
 
+/** Comma-separated env list wins over the file array; both empty -> []. */
+function resolveStringList(envRaw: string | undefined, fileValue: string[] | undefined): string[] {
+  const fromEnv = envRaw?.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  if (fromEnv && fromEnv.length > 0) return fromEnv;
+  return fileValue ?? [];
+}
+
 function pick<T>(envRaw: string | undefined, fileValue: unknown, allowed: readonly T[], fallback: T): T {
   const fromEnvValue = allowed.find((v) => v === envRaw?.trim());
   if (fromEnvValue !== undefined) return fromEnvValue;
@@ -137,6 +148,10 @@ export function parseVctxConfig(raw: string | undefined): VctxFileConfig {
   const mode = MODES.find((m) => m === source.mode);
   if (mode) out.mode = mode;
   if (typeof source.enableHsaEmptyWrap === "boolean") out.enableHsaEmptyWrap = source.enableHsaEmptyWrap;
+  if (Array.isArray(source.skipCustomTypes)) {
+    const types = source.skipCustomTypes.filter((t): t is string => typeof t === "string" && t.trim().length > 0);
+    if (types.length > 0) out.skipCustomTypes = types;
+  }
 
   const compaction = source.compaction;
   if (compaction && typeof compaction === "object" && !Array.isArray(compaction)) {
@@ -172,6 +187,7 @@ export function resolveVctxConfig(file: VctxFileConfig, env: NodeJS.ProcessEnv):
     maxReadRefBytes: num("maxReadRefBytes"),
     retentionDays: num("retentionDays"),
     contextWindow,
+    skipCustomTypes: resolveStringList(env.VCTX_SKIP_CUSTOM_TYPES, file.skipCustomTypes),
     compaction: {
       enabled: fromEnvBool(env.VCTX_INTERCEPT_COMPACT) ?? file.compaction?.enabled ?? true,
       mode: pick(env.VCTX_COMPACTION, file.compaction?.mode, COMPACTION_MODES, "vctx"),

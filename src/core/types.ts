@@ -24,6 +24,8 @@ export interface VctxMessageLike {
   readonly toolCallId?: string;
   readonly toolName?: string;
   readonly isError?: boolean;
+  /** Per-turn boilerplate marker; skipped from summarizer input when configured. */
+  readonly customType?: string;
   /** Nested calls a codemode script made; used only to describe a folded handle. */
   readonly nestedCalls?: { calls?: Array<{ name?: string }> };
 }

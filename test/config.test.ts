@@ -99,3 +99,10 @@ describe("pi-vctx-config.json resolution", () => {
     );
   });
 });
+it("reads skipCustomTypes from the file and lets env override it", () => {
+  const file = parseVctxConfig({ skipCustomTypes: ["a", "b", 3] });
+  assert.deepEqual(file.skipCustomTypes, ["a", "b"]);
+  assert.deepEqual(resolveVctxConfig(file, {}).skipCustomTypes, ["a", "b"]);
+  assert.deepEqual(resolveVctxConfig(file, { VCTX_SKIP_CUSTOM_TYPES: "x, y " }).skipCustomTypes, ["x", "y"]);
+  assert.deepEqual(resolveVctxConfig({}, {}).skipCustomTypes, []);
+});
