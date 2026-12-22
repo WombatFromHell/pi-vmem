@@ -15,6 +15,14 @@ const MAX_STATE_MESSAGES = 4;
 const MAX_STATE_CHARS = 240;
 const MAX_PAGED_HANDLES = 40;
 const MAX_FILE_LIST = 60;
+
+/**
+ * Summary budget scales with transcript size (pi-vcc's ranked-brief shape):
+ * small sessions stay at the floor, large ones earn more up to the ceiling.
+ */
+const BUDGET_FLOOR_TOKENS = 1100;
+const BUDGET_CEILING_TOKENS = 2000;
+const BUDGET_TOKENS_PER_BLOCK = 15;
 const HANDLE_RE = /\[Paged out #(obs_\d+)/g;
 
 export interface DeterministicSummaryInput {
@@ -27,7 +35,18 @@ export interface DeterministicSummaryInput {
     readonly written: ReadonlySet<string>;
     readonly edited: ReadonlySet<string>;
   };
+  /** Calibrated ratio; defaults to 4 when the session has not been measured. */
+  readonly charsPerToken?: number;
+  /** Hard cap; defaults to the size-relative budget. */
+  readonly maxChars?: number;
 }
+
+export const summaryBudgetChars = (blocks: number, charsPerToken = 4): number => {
+  const cpt = charsPerToken > 0 ? charsPerToken : 4;
+  const scaled = BUDGET_TOKENS_PER_BLOCK * Math.max(0, blocks);
+  const tokens = Math.min(BUDGET_CEILING_TOKENS, Math.max(BUDGET_FLOOR_TOKENS, scaled));
+  return Math.round(tokens * cpt);
+};
 
 const textOf = (content: unknown): string => {
   if (typeof content === "string") return content;
@@ -49,7 +68,7 @@ const section = (header: string, body: string[]): string =>
   [`## ${header}`, ...body].join("\n");
 
 export function buildDeterministicSummary(input: DeterministicSummaryInput): string {
-  const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, fileOps } = input;
+  const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, fileOps, charsPerToken, maxChars } = input;
 
   const task = messagesToSummarize.find((m) => m.role === "user" && textOf(m.content).trim().length > 0);
   const taskLine = task ? textOf(task.content).trim() : "(no user message in the summarized range)";
@@ -89,14 +108,27 @@ export function buildDeterministicSummary(input: DeterministicSummaryInput): str
     ? [clip(carried, MAX_CARRIED_CHARS), ...(carried.length > MAX_CARRIED_CHARS ? ["…[truncated]"] : [])]
     : ["- (none)"];
 
-  return [
-    section("Task", [taskLine]),
-    section("Files Modified / Examined", files.length > 0 ? files.slice(0, MAX_FILE_LIST) : ["- (none)"]),
-    section("Execution Anchors", anchors.length > 0 ? anchors : ["- (none)"]),
-    section("Paged Out", paged.length > 0
-      ? [`${paged.length} handle(s) dropped with the summarized range; restore with read_ref("<id>"):`, ...paged.map((id) => `- ${id}`)]
-      : ["- (none)"]),
-    section("Current State", stateLines.length > 0 ? stateLines : ["- (no assistant messages in range)"]),
-    section("Carried Forward", carriedLines),
-  ].join("\n\n");
+  const budget = maxChars ?? summaryBudgetChars(messagesToSummarize.length, charsPerToken);
+  // Drop order is fixed: anchors carry the least signal per byte, then the
+  // file list, then the handle index. Task / Current State / Carried Forward
+  // always survive — they are what makes the summary actionable.
+  const sections: Array<{ header: string; body: string[]; dropAt: number }> = [
+    { header: "Task", body: [taskLine], dropAt: Number.MAX_SAFE_INTEGER },
+    { header: "Files Modified / Examined", body: files.length > 0 ? files.slice(0, MAX_FILE_LIST) : ["- (none)"], dropAt: 1 },
+    { header: "Execution Anchors", body: anchors.length > 0 ? anchors : ["- (none)"], dropAt: 0 },
+    { header: "Paged Out", body: paged.length > 0
+      ? [`${paged.length} handle(s) dropped with the summarized range; restore with read_ref("<id>"):` , ...paged.map((id) => `- ${id}`)]
+      : ["- (none)"], dropAt: 2 },
+    { header: "Current State", body: stateLines.length > 0 ? stateLines : ["- (no assistant messages in range)"], dropAt: Number.MAX_SAFE_INTEGER },
+    { header: "Carried Forward", body: carriedLines, dropAt: Number.MAX_SAFE_INTEGER },
+  ];
+
+  let kept = sections;
+  while (kept.map((s) => section(s.header, s.body)).join("\n\n").length > budget) {
+    const droppable = kept.filter((s) => s.dropAt !== Number.MAX_SAFE_INTEGER);
+    if (droppable.length === 0) break;
+    const worst = droppable.reduce((a, b) => (a.dropAt <= b.dropAt ? a : b));
+    kept = kept.filter((s) => s !== worst);
+  }
+  return kept.map((s) => section(s.header, s.body)).join("\n\n");
 }
