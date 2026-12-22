@@ -4,7 +4,7 @@ import type {
   GateMode,
   ResolvedGateMode,
   RuntimeContextInfo,
-  VctxMessageLike,
+  VmemMessageLike,
 } from "./types.ts";
 
 export const DEFAULT_ENGINE_SETTINGS: Omit<EngineConfig, "sessionId" | "storageRoot"> = {
@@ -108,11 +108,11 @@ export function estimateContentTokens(content: unknown, charsPerToken = 4): numb
   return tokens;
 }
 
-export function estimateMessageTokens(message: VctxMessageLike, charsPerToken = 4): number {
+export function estimateMessageTokens(message: VmemMessageLike, charsPerToken = 4): number {
   return MESSAGE_FRAMING_TOKENS + estimateContentTokens(message.content, charsPerToken);
 }
 
-export function estimateMessagesTokens(messages: readonly VctxMessageLike[], charsPerToken = 4): number {
+export function estimateMessagesTokens(messages: readonly VmemMessageLike[], charsPerToken = 4): number {
   let total = 0;
   for (const message of messages) {
     total += estimateMessageTokens(message, charsPerToken);

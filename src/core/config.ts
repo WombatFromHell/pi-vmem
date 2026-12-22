@@ -1,9 +1,9 @@
 import { DEFAULT_ENGINE_SETTINGS } from "./gate.ts";
 import type { GateMode } from "./types.ts";
 
-export type CompactionMode = "vctx" | "delegate";
+export type CompactionMode = "vmem" | "delegate";
 
-export interface VctxFileConfig {
+export interface VmemFileConfig {
   mode?: GateMode;
   hotWindowTurns?: number;
   minBatchTokens?: number;
@@ -22,7 +22,7 @@ export interface VctxFileConfig {
   compaction?: { enabled?: boolean; mode?: CompactionMode };
 }
 
-export interface ResolvedVctxConfig {
+export interface ResolvedVmemConfig {
   mode: GateMode;
   hotWindowTurns: number;
   minBatchTokens: number;
@@ -42,7 +42,7 @@ export interface ResolvedVctxConfig {
 
 export const DEFAULT_RETENTION_DAYS = 7;
 
-export type ConfigKey = keyof VctxFileConfig | "compaction.enabled" | "compaction.mode";
+export type ConfigKey = keyof VmemFileConfig | "compaction.enabled" | "compaction.mode";
 
 interface NumberSpec {
   env: string;
@@ -53,30 +53,30 @@ interface NumberSpec {
 }
 
 const NUMBERS = {
-  hotWindowTurns: { env: "VCTX_HOT_WINDOW", def: DEFAULT_ENGINE_SETTINGS.hotWindowTurns, min: 0, int: true },
-  minBatchTokens: { env: "VCTX_MIN_BATCH_TOKENS", def: DEFAULT_ENGINE_SETTINGS.minBatchTokens, min: 1, int: true },
+  hotWindowTurns: { env: "VMEM_HOT_WINDOW", def: DEFAULT_ENGINE_SETTINGS.hotWindowTurns, min: 0, int: true },
+  minBatchTokens: { env: "VMEM_MIN_BATCH_TOKENS", def: DEFAULT_ENGINE_SETTINGS.minBatchTokens, min: 1, int: true },
   minimumRequestsSinceCompaction: {
-    env: "VCTX_MIN_REQUESTS_BETWEEN",
+    env: "VMEM_MIN_REQUESTS_BETWEEN",
     def: DEFAULT_ENGINE_SETTINGS.minimumRequestsSinceCompaction,
     min: 0,
     int: true,
   },
   firstCompactionRequestScale: {
-    env: "VCTX_FIRST_FOLD_SCALE",
+    env: "VMEM_FIRST_FOLD_SCALE",
     def: DEFAULT_ENGINE_SETTINGS.firstCompactionRequestScale,
     min: 1,
   },
-  cachePriceRatio: { env: "VCTX_CACHE_PRICE_RATIO", def: DEFAULT_ENGINE_SETTINGS.cachePriceRatio, min: 0, max: 1 },
-  localHighWaterRatio: { env: "VCTX_LOCAL_HIGH_WATER", def: DEFAULT_ENGINE_SETTINGS.localHighWaterRatio, min: 0.1, max: 0.99 },
-  estimatedRemainingTurns: { env: "VCTX_ESTIMATED_REMAINING_TURNS", def: DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns, min: 1, int: true },
-  hardCeilingRatio: { env: "VCTX_HARD_CEILING", def: DEFAULT_ENGINE_SETTINGS.hardCeilingRatio, min: 0.1, max: 0.99 },
-  maxReadRefBytes: { env: "VCTX_READ_REF_MAX_BYTES", def: DEFAULT_ENGINE_SETTINGS.maxReadRefBytes, min: 0, int: true },
-  retentionDays: { env: "VCTX_RETENTION_DAYS", def: DEFAULT_RETENTION_DAYS, min: 0, int: true },
-  contextWindow: { env: "VCTX_CONTEXT_WINDOW", def: 0, min: 8_192, int: true },
+  cachePriceRatio: { env: "VMEM_CACHE_PRICE_RATIO", def: DEFAULT_ENGINE_SETTINGS.cachePriceRatio, min: 0, max: 1 },
+  localHighWaterRatio: { env: "VMEM_LOCAL_HIGH_WATER", def: DEFAULT_ENGINE_SETTINGS.localHighWaterRatio, min: 0.1, max: 0.99 },
+  estimatedRemainingTurns: { env: "VMEM_ESTIMATED_REMAINING_TURNS", def: DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns, min: 1, int: true },
+  hardCeilingRatio: { env: "VMEM_HARD_CEILING", def: DEFAULT_ENGINE_SETTINGS.hardCeilingRatio, min: 0.1, max: 0.99 },
+  maxReadRefBytes: { env: "VMEM_READ_REF_MAX_BYTES", def: DEFAULT_ENGINE_SETTINGS.maxReadRefBytes, min: 0, int: true },
+  retentionDays: { env: "VMEM_RETENTION_DAYS", def: DEFAULT_RETENTION_DAYS, min: 0, int: true },
+  contextWindow: { env: "VMEM_CONTEXT_WINDOW", def: 0, min: 8_192, int: true },
 } satisfies Record<string, NumberSpec>;
 
 const ENV_KEYS: Record<ConfigKey, string> = {
-  mode: "VCTX_MODE",
+  mode: "VMEM_MODE",
   hotWindowTurns: NUMBERS.hotWindowTurns.env,
   minBatchTokens: NUMBERS.minBatchTokens.env,
   minimumRequestsSinceCompaction: NUMBERS.minimumRequestsSinceCompaction.env,
@@ -85,18 +85,22 @@ const ENV_KEYS: Record<ConfigKey, string> = {
   localHighWaterRatio: NUMBERS.localHighWaterRatio.env,
   estimatedRemainingTurns: NUMBERS.estimatedRemainingTurns.env,
   hardCeilingRatio: NUMBERS.hardCeilingRatio.env,
-  enableHsaEmptyWrap: "VCTX_HSA_EMPTY_WRAP",
+  enableHsaEmptyWrap: "VMEM_HSA_EMPTY_WRAP",
   maxReadRefBytes: NUMBERS.maxReadRefBytes.env,
   retentionDays: NUMBERS.retentionDays.env,
   contextWindow: NUMBERS.contextWindow.env,
-  "compaction.enabled": "VCTX_INTERCEPT_COMPACT",
-  "compaction.mode": "VCTX_COMPACTION",
-  skipCustomTypes: "VCTX_SKIP_CUSTOM_TYPES",
-  compaction: "VCTX_COMPACTION",
+  "compaction.enabled": "VMEM_INTERCEPT_COMPACT",
+  "compaction.mode": "VMEM_COMPACTION",
+  skipCustomTypes: "VMEM_SKIP_CUSTOM_TYPES",
+  compaction: "VMEM_COMPACTION",
 };
 
 const MODES: readonly GateMode[] = ["api", "local", "auto"];
-const COMPACTION_MODES: readonly CompactionMode[] = ["vctx", "delegate"];
+const COMPACTION_MODES: readonly CompactionMode[] = ["vmem", "delegate"];
+// shortcut: "vctx" is the pre-rename mode name, accepted as an alias; drop once no config uses it
+const COMPACTION_ALIASES: Readonly<Record<string, CompactionMode>> = { vctx: "vmem" };
+const compactionMode = (value: unknown): string | undefined =>
+  value === undefined || value === null ? undefined : (COMPACTION_ALIASES[String(value)] ?? String(value));
 const FALSEY = new Set(["0", "false", "no", "off"]);
 const TRUTHY = new Set(["1", "true", "yes", "on"]);
 
@@ -146,7 +150,7 @@ function pick<T>(envRaw: string | undefined, fileValue: unknown, allowed: readon
 }
 
 /** Tolerant parse of `pi-vmem-config.json`. Unknown keys are ignored; bad values are dropped. */
-export function parseVctxConfig(raw: string | undefined): VctxFileConfig {
+export function parseVmemConfig(raw: string | undefined): VmemFileConfig {
   if (!raw?.trim()) return {};
   let parsed: unknown;
   try {
@@ -156,7 +160,7 @@ export function parseVctxConfig(raw: string | undefined): VctxFileConfig {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const source = parsed as Record<string, unknown>;
-  const out: VctxFileConfig = {};
+  const out: VmemFileConfig = {};
 
   for (const [key, spec] of Object.entries(NUMBERS)) {
     const value = fromFile(source[key], spec);
@@ -181,7 +185,7 @@ export function parseVctxConfig(raw: string | undefined): VctxFileConfig {
 }
 
 /** env > file > default. Out-of-range values fall through to the next source. */
-export function resolveVctxConfig(file: VctxFileConfig, env: NodeJS.ProcessEnv): ResolvedVctxConfig {
+export function resolveVmemConfig(file: VmemFileConfig, env: NodeJS.ProcessEnv): ResolvedVmemConfig {
   const num = (key: keyof typeof NUMBERS): number =>
     fromEnv(env[NUMBERS[key].env], NUMBERS[key]) ??
     fromFile(file[key], NUMBERS[key]) ??
@@ -192,7 +196,7 @@ export function resolveVctxConfig(file: VctxFileConfig, env: NodeJS.ProcessEnv):
     fromFile(file.contextWindow, NUMBERS.contextWindow);
 
   return {
-    mode: pick(env.VCTX_MODE, file.mode, MODES, DEFAULT_ENGINE_SETTINGS.mode),
+    mode: pick(env.VMEM_MODE, file.mode, MODES, DEFAULT_ENGINE_SETTINGS.mode),
     hotWindowTurns: num("hotWindowTurns"),
     minBatchTokens: num("minBatchTokens"),
     minimumRequestsSinceCompaction: num("minimumRequestsSinceCompaction"),
@@ -202,22 +206,22 @@ export function resolveVctxConfig(file: VctxFileConfig, env: NodeJS.ProcessEnv):
     estimatedRemainingTurns: num("estimatedRemainingTurns"),
     hardCeilingRatio: num("hardCeilingRatio"),
     enableHsaEmptyWrap:
-      fromEnvBool(env.VCTX_HSA_EMPTY_WRAP) ?? file.enableHsaEmptyWrap ?? DEFAULT_ENGINE_SETTINGS.enableHsaEmptyWrap,
+      fromEnvBool(env.VMEM_HSA_EMPTY_WRAP) ?? file.enableHsaEmptyWrap ?? DEFAULT_ENGINE_SETTINGS.enableHsaEmptyWrap,
     maxReadRefBytes: num("maxReadRefBytes"),
     retentionDays: num("retentionDays"),
     contextWindow,
-    skipCustomTypes: resolveStringList(env.VCTX_SKIP_CUSTOM_TYPES, file.skipCustomTypes),
+    skipCustomTypes: resolveStringList(env.VMEM_SKIP_CUSTOM_TYPES, file.skipCustomTypes),
     compaction: {
-      enabled: fromEnvBool(env.VCTX_INTERCEPT_COMPACT) ?? file.compaction?.enabled ?? true,
-      mode: pick(env.VCTX_COMPACTION, file.compaction?.mode, COMPACTION_MODES, "vctx"),
+      enabled: fromEnvBool(env.VMEM_INTERCEPT_COMPACT) ?? file.compaction?.enabled ?? true,
+      mode: pick(compactionMode(env.VMEM_COMPACTION), compactionMode(file.compaction?.mode), COMPACTION_MODES, "vmem"),
     },
   };
 }
 
-export function hasExplicitOverride(key: ConfigKey, file: VctxFileConfig, env: NodeJS.ProcessEnv): boolean {
+export function hasExplicitOverride(key: ConfigKey, file: VmemFileConfig, env: NodeJS.ProcessEnv): boolean {
   const raw = env[ENV_KEYS[key]];
   if (raw !== undefined && raw.trim()) return true;
   if (key === "compaction.enabled") return typeof file.compaction?.enabled === "boolean";
   if (key === "compaction.mode") return typeof file.compaction?.mode === "string";
-  return file[key as keyof VctxFileConfig] !== undefined;
+  return file[key as keyof VmemFileConfig] !== undefined;
 }

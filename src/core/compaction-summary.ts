@@ -1,5 +1,5 @@
 import { extractBlocks, selectBlocks } from "./rank.ts";
-import type { VctxMessageLike } from "./types.ts";
+import type { VmemMessageLike } from "./types.ts";
 
 /**
  * Deterministic compaction summary — no LLM call, byte-identical for identical
@@ -28,8 +28,8 @@ const BUDGET_TOKENS_PER_BLOCK = 15;
 const HANDLE_RE = /\[Paged out #(obs_\d+)/g;
 
 export interface DeterministicSummaryInput {
-  readonly messagesToSummarize: readonly VctxMessageLike[];
-  readonly turnPrefixMessages: readonly VctxMessageLike[];
+  readonly messagesToSummarize: readonly VmemMessageLike[];
+  readonly turnPrefixMessages: readonly VmemMessageLike[];
   readonly isSplitTurn: boolean;
   readonly previousSummary?: string;
   readonly fileOps?: {

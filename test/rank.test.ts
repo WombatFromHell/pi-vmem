@@ -2,13 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { extractBlocks, selectBlocks } from "../src/core/rank.ts";
-import type { VctxMessageLike } from "../src/core/types.ts";
+import type { VmemMessageLike } from "../src/core/types.ts";
 
-const assistantCalls = (...calls: Array<{ name: string; arguments: unknown }>): VctxMessageLike => ({
+const assistantCalls = (...calls: Array<{ name: string; arguments: unknown }>): VmemMessageLike => ({
   role: "assistant",
   content: calls.map((c) => ({ type: "toolCall", name: c.name, arguments: c.arguments })),
 });
-const error = (text: string): VctxMessageLike => ({
+const error = (text: string): VmemMessageLike => ({
   role: "toolResult",
   toolName: "bash",
   isError: true,

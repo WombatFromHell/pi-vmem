@@ -1,4 +1,4 @@
-import type { VctxMessageLike } from "./types.ts";
+import type { VmemMessageLike } from "./types.ts";
 
 /**
  * Ported from pi-vcc `src/core/rank.ts`: which blocks earn space in a summary.
@@ -43,7 +43,7 @@ const textOfContent = (content: unknown): string => {
 };
 
 /** Pull the signal-bearing blocks out of a summarized range, in range order. */
-export function extractBlocks(messages: readonly VctxMessageLike[]): RankedBlock[] {
+export function extractBlocks(messages: readonly VmemMessageLike[]): RankedBlock[] {
   const blocks: RankedBlock[] = [];
   messages.forEach((message, index) => {
     const content = message.content;

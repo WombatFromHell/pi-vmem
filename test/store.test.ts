@@ -36,7 +36,7 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
   it("enforces 0o700 directory modes, 0o600 file modes, and write-once immutability by default", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-store-perms-"));
     try {
-      const storageRoot = path.join(tempDir, "vctx");
+      const storageRoot = path.join(tempDir, "vmem");
       const store = new VirtualContextStore(storageRoot, "perm-session");
       const written = store.writeRef("obs_001", "line 1\nline 2");
 
@@ -102,7 +102,7 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
       const workspace4 = path.join(tempDir, "ws4");
       mkdirSync(workspace4, { recursive: true });
       symlinkSync(outsideDir, path.join(workspace4, ".pi"));
-      const store4 = new VirtualContextStore(path.join(workspace4, ".pi", "vctx"), "s4");
+      const store4 = new VirtualContextStore(path.join(workspace4, ".pi", "vmem"), "s4");
       assert.throws(() => store4.writeRef("obs_001", "nope"), /Unsafe storage directory/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -153,7 +153,7 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
   it("prunes expired sessions while preserving active, recent, and symlinked entries", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-store-prune-"));
     try {
-      const storageRoot = path.join(tempDir, "vctx");
+      const storageRoot = path.join(tempDir, "vmem");
       const outsideDir = path.join(tempDir, "outside-keep");
       mkdirSync(outsideDir, { recursive: true });
       writeFileSync(path.join(outsideDir, "keep.txt"), "keep", "utf8");

@@ -30,10 +30,10 @@ import type {
   RecordToolResultOutput,
   RefRecord,
   RuntimeContextInfo,
-  VctxContentBlock,
-  VctxMessageLike,
-  VctxTextBlock,
-  VctxToolResultLike,
+  VmemContentBlock,
+  VmemMessageLike,
+  VmemTextBlock,
+  VmemToolResultLike,
 } from "./types.ts";
 
 // Discount on reclaimable tokens when judging whether a fold clears the ceiling: the
@@ -44,11 +44,11 @@ const EMERGENCY_RECLAIM_DISCOUNT = 0.8;
 const SHELL_ERROR_PATTERN = /\b(?:command exited with code|exit code:)\s+[1-9]\d*\b/i;
 const SHELL_TOOLS = new Set(["bash", "powershell", "exec", "shell"]);
 
-function isToolResultMessage(message: VctxMessageLike): message is VctxToolResultLike {
+function isToolResultMessage(message: VmemMessageLike): message is VmemToolResultLike {
   return message.role === "toolResult" && typeof message.toolCallId === "string" && message.toolCallId.length > 0;
 }
 
-function isTextBlock(block: unknown): block is VctxTextBlock {
+function isTextBlock(block: unknown): block is VmemTextBlock {
   return (
     block !== null &&
     typeof block === "object" &&
@@ -96,7 +96,7 @@ export interface HotWindowOptions {
  * cannot lock 90%+ of the context inside the hot zone.
  */
 export function computeHotStartIndex(
-  messages: readonly VctxMessageLike[],
+  messages: readonly VmemMessageLike[],
   hotWindowTurns: number,
   options: HotWindowOptions = {},
 ): number {
@@ -166,7 +166,7 @@ interface ColdCandidate {
 }
 
 function extractToolCallInputsFromMessages(
-  messages: readonly VctxMessageLike[],
+  messages: readonly VmemMessageLike[],
 ): Map<string, { name?: string; input: Record<string, unknown> }> {
   const map = new Map<string, { name?: string; input: Record<string, unknown> }>();
   for (const msg of messages) {
@@ -243,8 +243,8 @@ export class VirtualContextEngine {
   }
 
   recordAndWrapToolResult(input: RecordToolResultInput): RecordToolResultOutput {
-    let effectiveContent: readonly VctxContentBlock[] = input.content;
-    let wrappedTextContent: VctxTextBlock[] | undefined;
+    let effectiveContent: readonly VmemContentBlock[] = input.content;
+    let wrappedTextContent: VmemTextBlock[] | undefined;
     let didWrapHsa = false;
 
     if (this.config.enableHsaEmptyWrap) {
@@ -322,7 +322,7 @@ export class VirtualContextEngine {
   // shortcut: this reads Pi's message objects positionally (role/content/toolCallId), so a Pi
   // release that changes message shape or collapses system messages would need a re-check;
   // 1.5.0's restoreSystemMessages keeps history stable today.
-  projectMessages<TMessage extends VctxMessageLike>(
+  projectMessages<TMessage extends VmemMessageLike>(
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
   ): ProjectMessagesResult<TMessage> {
@@ -476,10 +476,10 @@ export class VirtualContextEngine {
 
   /**
    * `piTokensBefore` is Pi's own pre-compaction count (CompactionPreparation.tokensBefore), the
-   * same number its threshold rule uses. vctx never judges "am I over the line" on its own
+   * same number its threshold rule uses. vmem never judges "am I over the line" on its own
    * chars/4 estimate: mixing the two scales is what let it cancel compactions it could not clear.
    */
-  canEmergencyFold<TMessage extends VctxMessageLike>(
+  canEmergencyFold<TMessage extends VmemMessageLike>(
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
     piTokensBefore?: number,
@@ -492,7 +492,7 @@ export class VirtualContextEngine {
     const projectedTokensAfter = Math.max(0, totalTokens - reclaimableTokens);
     const minBatch = runtimeInfo.minBatchTokens ?? this.config.minBatchTokens;
     const ceiling = runtimeInfo.contextWindow > 0 ? runtimeInfo.contextWindow * 0.92 : Infinity;
-    // Pi's measured count decides "are we over the line"; vctx's chars/4 estimate only says
+    // Pi's measured count decides "are we over the line"; vmem's chars/4 estimate only says
     // how much folding could reclaim, and reclaim is discounted so estimator optimism cannot
     // cancel a compaction Pi already decided was necessary.
     const before = typeof piTokensBefore === "number" && piTokensBefore > 0 ? piTokensBefore : totalTokens;
@@ -508,7 +508,7 @@ export class VirtualContextEngine {
     };
   }
 
-  forceBatchFold<TMessage extends VctxMessageLike>(
+  forceBatchFold<TMessage extends VmemMessageLike>(
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
   ): ForceBatchFoldResult<TMessage> {
@@ -736,7 +736,7 @@ export class VirtualContextEngine {
     return record;
   }
 
-  /** A new user message is a task boundary: vctx does not read plan steps. */
+  /** A new user message is a task boundary: vmem does not read plan steps. */
   private observeRequest(messages: readonly { role: string }[]): void {
     const users = messages.filter((m) => m.role === "user").length;
     const boundary = users > this.userMessageCount && this.userMessageCount > 0;
@@ -785,7 +785,7 @@ export class VirtualContextEngine {
     });
   }
 
-  private analyzeColdCandidates<TMessage extends VctxMessageLike>(
+  private analyzeColdCandidates<TMessage extends VmemMessageLike>(
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
     hotWindowMaxRatioOverride?: number,
@@ -937,7 +937,7 @@ export class VirtualContextEngine {
     return { candidates, projectedTokensPerMessage, totalTokens };
   }
 
-  private applyFoldedMap<TMessage extends VctxMessageLike>(
+  private applyFoldedMap<TMessage extends VmemMessageLike>(
     messages: readonly TMessage[],
   ): { messages: TMessage[]; didModify: boolean } {
     let didModify = false;
@@ -948,7 +948,7 @@ export class VirtualContextEngine {
       ) {
         didModify = true;
         const handle = this.foldedMap[msg.toolCallId]!;
-        const replacement: VctxTextBlock[] = [{ type: "text", text: handle }];
+        const replacement: VmemTextBlock[] = [{ type: "text", text: handle }];
         return {
           ...msg,
           content: replacement,

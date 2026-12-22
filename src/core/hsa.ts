@@ -1,4 +1,4 @@
-import type { VctxContentBlock, VctxTextBlock } from "./types.ts";
+import type { VmemContentBlock, VmemTextBlock } from "./types.ts";
 
 /** Explicit sentinel recommended by HSA (arXiv:2612.06911) to avoid fabricated placeholders. */
 export const UNKNOWN_SENTINEL = "UNKNOWN";
@@ -110,19 +110,19 @@ export function formatEmptyResultEnvelope(toolName: string): string {
   return `EMPTY_RESULT: Tool "${safeName}" returned 0 matches/bytes. Verify path, pattern, or broaden query before proceeding.`;
 }
 
-function isTextBlock(block: VctxContentBlock): block is VctxTextBlock {
+function isTextBlock(block: VmemContentBlock): block is VmemTextBlock {
   return block.type === "text" && typeof (block as { text?: unknown }).text === "string";
 }
 
 export interface HsaWrapResult {
   wrapped: boolean;
-  content: VctxTextBlock[] | undefined;
+  content: VmemTextBlock[] | undefined;
   text: string;
 }
 
 export function applyHsaEmptyWrapper(
   toolName: string,
-  content: readonly VctxContentBlock[],
+  content: readonly VmemContentBlock[],
   isError: boolean,
 ): HsaWrapResult {
   let hasNonTextBlock = false;

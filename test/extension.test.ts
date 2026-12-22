@@ -152,7 +152,7 @@ function createMockHarness(options: MockHarnessOptions) {
 }
 
 const checkpointCount = (h: { appendedEntries: Array<{ customType: string }> }): number =>
-  h.appendedEntries.filter((e) => e.customType === "vctx-checkpoint").length;
+  h.appendedEntries.filter((e) => e.customType === "vmem-checkpoint").length;
 
 function buildFlushMessages(turns: number, linesPerTool: number) {
   const messages: Array<Record<string, unknown>> = [
@@ -308,7 +308,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   it("executes read_ref with byte cap, pagination, manifest view, and checkpoint pinning", async () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-readref-"));
     try {
-      await withEnv({ VCTX_READ_REF_MAX_BYTES: "512" }, async () => {
+      await withEnv({ VMEM_READ_REF_MAX_BYTES: "512" }, async () => {
         const harness = createMockHarness({
           cwd: tempDir,
           sessionId: "read-ref-int",
@@ -375,7 +375,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.equal(checkpointCount(harness), 0, "no checkpoint entry on the pass-through path");
 
       // delegate mode reproduces Pi's own compaction byte-for-byte
-      withEnv({ VCTX_COMPACTION: "delegate" }, () => {
+      withEnv({ VMEM_COMPACTION: "delegate" }, () => {
         assert.equal(
           harness.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation }),
           undefined,
@@ -392,7 +392,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
     }
   });
 
-  it("handles session_before_compact Cases A, B, C, deterministic manual/retry, and VCTX_INTERCEPT_COMPACT=0", () => {
+  it("handles session_before_compact Cases A, B, C, deterministic manual/retry, and VMEM_INTERCEPT_COMPACT=0", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-compact-"));
     try {
       const harness = createMockHarness({
@@ -437,8 +437,8 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
         undefined,
       );
 
-      // VCTX_INTERCEPT_COMPACT=0 disables interception completely.
-      withEnv({ VCTX_INTERCEPT_COMPACT: "0" }, () => {
+      // VMEM_INTERCEPT_COMPACT=0 disables interception completely.
+      withEnv({ VMEM_INTERCEPT_COMPACT: "0" }, () => {
         assert.equal(
           harness.emit("session_before_compact", { reason: "threshold", willRetry: false }),
           undefined,
@@ -453,7 +453,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.deepEqual(resB, { cancel: true });
       assert.equal(checkpointCount(harness), 1);
 
-      // Second threshold compaction with nothing left to fold: vctx must NOT cancel on its
+      // Second threshold compaction with nothing left to fold: vmem must NOT cancel on its
       // own estimate. Cancelling here with zero folds is what used to wedge the session.
       // A preparation is supplied so this proves the no-cancel invariant on the real path,
       // not just the "nothing to summarize" bail-out.
@@ -470,7 +470,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
           settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
         },
       }) as { cancel?: boolean; compaction?: { firstKeptEntryId: string } } | undefined;
-      assert.equal(resA?.cancel, undefined, "never cancels on vctx's own estimate");
+      assert.equal(resA?.cancel, undefined, "never cancels on vmem's own estimate");
       assert.equal(resA?.compaction?.firstKeptEntryId, "entry-keep", "hands Pi its own cut back");
       assert.equal(checkpointCount(harness), 1, "no checkpoint appended for a summary");
       // Case C: fresh harness with tiny cold batch below minBatch -> falls back to Pi compaction.
@@ -506,10 +506,10 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       const first = buildFlushMessages(14, 120);
       for (const te of first.toolEvents) harness.emit("tool_result", te);
       harness.setProjectionMessages(first.messages);
-      void harness.runCommand("vctx", "flush");
+      void harness.runCommand("vmem", "flush");
       assert.ok(harness.appendedEntries.length > 0, "expected a fold checkpoint");
 
-      // Fresh cold batch: small by vctx's own estimate, but Pi reports the real count.
+      // Fresh cold batch: small by vmem's own estimate, but Pi reports the real count.
       const freshBody = Array.from(
         { length: 120 },
         (_, line) => `fresh.ts line ${line + 1}: ${"x".repeat(60)}`,
@@ -539,7 +539,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.notDeepEqual(
         cannotClear,
         { cancel: true },
-        "vctx must not cancel a compaction it cannot actually clear",
+        "vmem must not cancel a compaction it cannot actually clear",
       );
 
       // Same cold batch, but Pi's count is close enough that folding clears the ceiling.
@@ -587,7 +587,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   it("rehydrates safely across session_start/session_tree, ignores foreign checkpoints, and prunes expired sessions", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-rehydrate-"));
     try {
-      const storageRoot = path.join(tempDir, ".pi", "vctx");
+      const storageRoot = path.join(tempDir, ".pi", "vmem");
       // Create an expired session older than 7 days.
       const expiredStore = new VirtualContextStore(storageRoot, "expired-session");
       expiredStore.writeRef("obs_001", "stale payload");
@@ -619,7 +619,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
         hasUI: true,
         contextWindow: 40_000,
         branchEntries: [
-          { type: "custom", customType: "vctx-checkpoint", data: foreignCheckpoint },
+          { type: "custom", customType: "vmem-checkpoint", data: foreignCheckpoint },
         ],
       });
 
@@ -637,6 +637,49 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       const firstFolded = projected.messages.find((m) => m.toolCallId === "tc_1");
       assert.match(firstFolded!.content![0]!.text, /^\[Paged out #obs_002 \|/);
       assert.equal(activeStore.readRef("obs_001").text, "branch-1 original payload");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("still reads checkpoints written before the vctx -> vmem rename", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-legacy-ckpt-"));
+    try {
+      const storageRoot = path.join(tempDir, ".pi", "vmem");
+      const store = new VirtualContextStore(storageRoot, "sess-legacy");
+      store.writeRef("obs_001", "pre-rename payload");
+      const legacyCheckpoint = {
+        version: 1,
+        sessionId: "sess-legacy",
+        nextRefSeq: 2,
+        foldedMap: { tc_legacy: "[Paged out #obs_001]" },
+        pinnedArtifacts: [],
+        refs: {},
+        toolCallToRef: {},
+        manifest: [],
+        flushCount: 1,
+        faultCount: 0,
+        tokensSavedTotal: 100,
+      };
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "sess-legacy",
+        hasUI: true,
+        contextWindow: 40_000,
+        branchEntries: [{ type: "custom", customType: "vctx-checkpoint", data: legacyCheckpoint }],
+      });
+      harness.emit("session_start", {});
+
+      // The legacy ref sequence survived, so the next fold continues at obs_002 and must not
+      // clobber the pre-rename artifact.
+      const { messages, toolEvents } = buildFlushMessages(18, 120);
+      for (const te of toolEvents) harness.emit("tool_result", te);
+      const projected = harness.emit("context_with_system", { messages }) as
+        | { messages: Array<{ toolCallId?: string; content?: Array<{ text: string }> }> }
+        | undefined;
+      assert.ok(projected);
+      assert.match(projected.messages.find((m) => m.toolCallId === "tc_1")!.content![0]!.text, /^\[Paged out #obs_002 \|/);
+      assert.equal(store.readRef("obs_001").text, "pre-rename payload");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -691,10 +734,10 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
     }
   });
 
-  it("supports VCTX_HSA_EMPTY_WRAP=0 and never crashes before_provider_request if metrics path is a symlink", () => {
+  it("supports VMEM_HSA_EMPTY_WRAP=0 and never crashes before_provider_request if metrics path is a symlink", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-toggles-"));
     try {
-      withEnv({ VCTX_HSA_EMPTY_WRAP: "0" }, () => {
+      withEnv({ VMEM_HSA_EMPTY_WRAP: "0" }, () => {
         const harness = createMockHarness({
           cwd: tempDir,
           sessionId: "hsa-disabled",
@@ -707,13 +750,13 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
           content: [{ type: "text", text: "" }],
           isError: false,
         });
-        assert.equal(res, undefined, "HSA empty wrap must be skipped when VCTX_HSA_EMPTY_WRAP=0");
+        assert.equal(res, undefined, "HSA empty wrap must be skipped when VMEM_HSA_EMPTY_WRAP=0");
       });
 
       // Symlinked metrics.jsonl must not crash before_provider_request.
       const outside = path.join(tempDir, "outside.txt");
       writeFileSync(outside, "safe", "utf8");
-      const sessDir = path.join(tempDir, ".pi", "vctx", "symlink-metrics");
+      const sessDir = path.join(tempDir, ".pi", "vmem", "symlink-metrics");
       mkdirSync(sessDir, { recursive: true });
       symlinkSync(outside, path.join(sessDir, "metrics.jsonl"));
 
@@ -770,7 +813,7 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
   }
 
   it("keeps every prompt-boundary request under window - reserve on a local provider", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-boundary-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-boundary-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -804,7 +847,7 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
   });
 
   it("steers compaction when the hot window alone exhausts the budget", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-hotwall-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-hotwall-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -833,7 +876,7 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
       assert.ok(tokensBefore > LIMIT, `scenario must exceed ${LIMIT}, got ${tokensBefore}`);
       assert.ok(tokensBefore < WINDOW, `scenario must stay inside the window, got ${tokensBefore}`);
 
-      // Folding cannot clear Pi's line here, so vctx must pass the event through: with
+      // Folding cannot clear Pi's line here, so vmem must pass the event through: with
       // pi-vcc's overrideDefaultCompaction the deterministic compactor then runs at zero LLM cost.
       const decision = harness.emit("session_before_compact", {
         reason: "threshold",
@@ -844,7 +887,7 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
       assert.equal(
         decision,
         undefined,
-        `vctx must not cancel a compaction it cannot clear, got ${JSON.stringify(decision)}`,
+        `vmem must not cancel a compaction it cannot clear, got ${JSON.stringify(decision)}`,
       );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -852,7 +895,7 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
   });
 
   it("warns once when compaction runs without shrinking the context", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-stall-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-stall-"));
     try {
       const harness = createMockHarness({
         cwd: tempDir,
@@ -949,13 +992,13 @@ describe("economics survive a restart", () => {
 
   const runStall = (economics?: Record<string, unknown>): string | undefined => {
     const h = createMockHarness({
-      cwd: mkdtempSync(path.join(tmpdir(), "vctx-econ-")),
+      cwd: mkdtempSync(path.join(tmpdir(), "vmem-econ-")),
       sessionId: "s-econ",
       hasUI: true,
       branchEntries: [
         {
           type: "custom",
-          customType: "vctx-checkpoint",
+          customType: "vmem-checkpoint",
           data: { ...baseCheckpoint, sessionId: "s-econ", ...(economics ? { economics } : {}) },
         },
       ],
@@ -980,11 +1023,11 @@ describe("economics survive a restart", () => {
   it("behaves as before when the checkpoint has no economics", () => {
     // No restored baseline, so the first pass-through only sets one and the second warns.
     const h = createMockHarness({
-      cwd: mkdtempSync(path.join(tmpdir(), "vctx-econ-")),
+      cwd: mkdtempSync(path.join(tmpdir(), "vmem-econ-")),
       sessionId: "s-fresh",
       hasUI: true,
       branchEntries: [
-        { type: "custom", customType: "vctx-checkpoint", data: { ...baseCheckpoint, sessionId: "s-fresh" } },
+        { type: "custom", customType: "vmem-checkpoint", data: { ...baseCheckpoint, sessionId: "s-fresh" } },
       ],
     });
     h.emit("session_start", {});
@@ -996,7 +1039,7 @@ describe("economics survive a restart", () => {
 
   it("writes economics into every checkpoint it appends", () => {
     const h = createMockHarness({
-      cwd: mkdtempSync(path.join(tmpdir(), "vctx-econ-")),
+      cwd: mkdtempSync(path.join(tmpdir(), "vmem-econ-")),
       sessionId: "s-write",
       hasUI: true,
       contextWindow: 40_000,
@@ -1005,7 +1048,7 @@ describe("economics survive a restart", () => {
     for (const te of toolEvents) h.emit("tool_result", te);
     h.setProjectionMessages(messages);
     h.emit("session_before_compact", { reason: "threshold", willRetry: false });
-    const entry = h.appendedEntries.find((e) => e.customType === "vctx-checkpoint");
+    const entry = h.appendedEntries.find((e) => e.customType === "vmem-checkpoint");
     assert.ok(entry, "a checkpoint was appended");
     assert.equal((entry!.data as { version: number }).version, 1, "engine fields preserved");
     assert.ok((entry!.data as { economics: unknown }).economics, "economics attached");
@@ -1025,14 +1068,14 @@ describe("decision journal", () => {
 
   it("records one compact entry per compaction decision", () => {
     const h = createMockHarness({
-      cwd: mkdtempSync(path.join(tmpdir(), "vctx-journal-")),
+      cwd: mkdtempSync(path.join(tmpdir(), "vmem-journal-")),
       sessionId: "s-journal",
       hasUI: true,
     });
     h.emit("session_start", {});
     h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: prep(120_000) });
 
-    const entries = h.appendedEntries.filter((e) => e.customType === "vctx-journal");
+    const entries = h.appendedEntries.filter((e) => e.customType === "vmem-journal");
     assert.equal(entries.length, 1, "exactly one journal entry");
     const data = entries[0]!.data as Record<string, unknown>;
     assert.equal(data.kind, "compact");
@@ -1044,7 +1087,7 @@ describe("decision journal", () => {
 
   it("records the fold with per-artifact hashes", () => {
     const h = createMockHarness({
-      cwd: mkdtempSync(path.join(tmpdir(), "vctx-journal-")),
+      cwd: mkdtempSync(path.join(tmpdir(), "vmem-journal-")),
       sessionId: "s-journal-fold",
       hasUI: true,
       contextWindow: 40_000,
@@ -1055,7 +1098,7 @@ describe("decision journal", () => {
     h.emit("context_with_system", { messages });
 
     const folds = h.appendedEntries
-      .filter((e) => e.customType === "vctx-journal")
+      .filter((e) => e.customType === "vmem-journal")
       .map((e) => e.data as { kind: string; artifacts: Array<{ sha256?: string; bytes: number }> });
     const fold = folds.find((f) => f.kind === "fold");
     assert.ok(fold, "a fold was journalled");
@@ -1067,11 +1110,11 @@ describe("decision journal", () => {
   });
   it("fails open when the journal cannot be written", () => {
     const h = createMockHarness({
-      cwd: mkdtempSync(path.join(tmpdir(), "vctx-journal-")),
+      cwd: mkdtempSync(path.join(tmpdir(), "vmem-journal-")),
       sessionId: "s-journal-fail",
       hasUI: false,
       contextWindow: 40_000,
-      failAppends: ["vctx-journal"],
+      failAppends: ["vmem-journal"],
     });
     const { messages, toolEvents } = buildFlushMessages(14, 120);
     for (const te of toolEvents) h.emit("tool_result", te);
@@ -1081,7 +1124,7 @@ describe("decision journal", () => {
     assert.ok(projected, "projection survives a journal failure");
     assert.ok((projected!.messages as unknown[]).length > 0);
     assert.equal(
-      h.appendedEntries.filter((e) => e.customType === "vctx-checkpoint").length,
+      h.appendedEntries.filter((e) => e.customType === "vmem-checkpoint").length,
       1,
       "the checkpoint still lands",
     );

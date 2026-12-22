@@ -6,10 +6,10 @@ import {
   OwnCacheMeter,
   VirtualContextEngine,
   estimateMessagesTokens,
-  type VctxMessageLike,
+  type VmemMessageLike,
 } from "../src/core/index.ts";
 
-interface ReplayMessage extends VctxMessageLike {
+interface ReplayMessage extends VmemMessageLike {
   role: "user" | "assistant" | "toolResult";
   content: Array<{ type: "text"; text: string }>;
   toolCallId?: string;
@@ -543,7 +543,7 @@ function main(): void {
     for (const trace of traces) {
       const vanilla = replayArm(trace, "vanilla", tempRoot, args.cacheRatio);
       const rolling = replayArm(trace, "naive-rolling", tempRoot, args.cacheRatio);
-      const vctx = replayArm(trace, "pi-vmem", tempRoot, args.cacheRatio);
+      const vmem = replayArm(trace, "pi-vmem", tempRoot, args.cacheRatio);
       results.push({
         traceId: trace.id,
         source: trace.source,
@@ -552,7 +552,7 @@ function main(): void {
         arms: {
           vanilla,
           "naive-rolling": rolling,
-          "pi-vmem": vctx,
+          "pi-vmem": vmem,
         },
       });
     }

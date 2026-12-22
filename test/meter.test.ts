@@ -123,7 +123,7 @@ describe("Own-cache LCP accounting meter", () => {
       const outsideFile = path.join(tempDir, "outside.txt");
       writeFileSync(outsideFile, "untouched", "utf8");
 
-      const safeRoot = path.join(tempDir, "vctx");
+      const safeRoot = path.join(tempDir, "vmem");
       const sessionDir = path.join(safeRoot, "sess");
       mkdirSync(sessionDir, { recursive: true });
 

@@ -25,11 +25,11 @@ Architecture, algorithms and the invariants that hold the design together live i
 - **Lossless paging.** Folded payloads are written atomically (`O_EXCL`, `0600` inside a `0700`
   symlink-checked directory). `read_ref(id)` returns content at the conversation tail — historical
   turns stay frozen — and pins the artifact so the working set does not thrash.
-- **Deterministic compaction.** When folding cannot clear the ceiling, vctx builds a structured
+- **Deterministic compaction.** When folding cannot clear the ceiling, vmem builds a structured
   summary from ranked blocks and Pi's own measured token count. `manual` and retry reasons get the
-  same treatment; Pi's LLM summarizer is only used if vctx genuinely cannot build a summary.
+  same treatment; Pi's LLM summarizer is only used if vmem genuinely cannot build a summary.
 - **Own-cache metering.** Per-turn LCP hit rate against the session's own prior payloads, logged to
-  `.pi/vctx/<sessionId>/metrics.jsonl`, plus a `vctx-journal` entry per fold and compaction decision.
+  `.pi/vmem/<sessionId>/metrics.jsonl`, plus a `vmem-journal` entry per fold and compaction decision.
 - **Turn-1 hygiene (HSA).** Silent empty outputs from non-error search tools become explicit
   `EMPTY_RESULT` envelopes so short runs benefit immediately.
 
@@ -45,45 +45,45 @@ Hacking on pi-vmem instead? `pnpm run link` symlinks this checkout into
 `~/.pi/agent/extensions/pi-vmem`, so Pi runs your working copy: restart Pi after each pull.
 
 Zero configuration works. Optional overrides, in descending precedence: **env > config file >
-defaults**. The file is `~/.pi/agent/pi-vmem-config.json` (`VCTX_CONFIG_PATH` to move it); unknown
+defaults**. The file is `~/.pi/agent/pi-vmem-config.json` (`VMEM_CONFIG_PATH` to move it); unknown
 keys are ignored and an unparseable file falls back to defaults with one warning.
 
 | key                              | env                              | default                                 | meaning                                                                                 |
 | -------------------------------- | -------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------- |
-| `mode`                           | `VCTX_MODE`                      | `auto`                                  | gate mode: `auto`, `api`, `local`                                                       |
-| `contextWindow`                  | `VCTX_CONTEXT_WINDOW`            | model's                                 | caps the effective window (`model.contextWindow - compaction.reserveTokens` when unset) |
-| `hotWindowTurns`                 | `VCTX_HOT_WINDOW`                | `8`                                     | protected recent turns (capped at `30%` of window, `15%` on forced flushes, floor `2`)  |
-| `minBatchTokens`                 | `VCTX_MIN_BATCH_TOKENS`          | adaptive (`35%` of window, `[4k, 20k]`) | smallest cold batch worth its invalidation                                              |
-| `minimumRequestsSinceCompaction` | `VCTX_MIN_REQUESTS_BETWEEN`      | `2`                                     | requests between folds; an imminent ceiling or emergency compaction ignores it          |
-| `firstCompactionRequestScale`    | `VCTX_FIRST_FOLD_SCALE`          | `2`                                     | horizon multiplier before the first fold (no cache debt yet)                            |
-| `estimatedRemainingTurns`        | `VCTX_ESTIMATED_REMAINING_TURNS` | `12`                                    | fallback horizon `R` before anything is measured                                        |
-| `cachePriceRatio`                | `VCTX_CACHE_PRICE_RATIO`         | derived                                 | cache read/write price ratio `c` (`w` from `model.cost.cacheWrite`)                     |
-| `hardCeilingRatio`               | `VCTX_HARD_CEILING`              | `0.80`                                  | safety ceiling; imminent-overflow bypass at `0.95`                                      |
-| `localHighWaterRatio`            | `VCTX_LOCAL_HIGH_WATER`          | `0.65`                                  | local fixed-KV gate; same `0.95` bypass                                                 |
-| `maxReadRefBytes`                | `VCTX_READ_REF_MAX_BYTES`        | `32768`                                 | bytes per `read_ref` call before paginating (`0` disables)                              |
-| `retentionDays`                  | `VCTX_RETENTION_DAYS`            | `7`                                     | prune expired session dirs on `session_start` (`0` disables)                            |
-| `enableHsaEmptyWrap`             | `VCTX_HSA_EMPTY_WRAP`            | `true`                                  | wrap silent empty search results                                                        |
-| `skipCustomTypes`                | `VCTX_SKIP_CUSTOM_TYPES`         | `[]`                                    | customTypes excluded from summaries                                                     |
-| `compaction.enabled`             | `VCTX_INTERCEPT_COMPACT`         | `true`                                  | master switch for `session_before_compact`                                              |
-| `compaction.mode`                | `VCTX_COMPACTION`                | `vctx`                                  | `vctx` = deterministic summary, `delegate` = Pi's own                                   |
+| `mode`                           | `VMEM_MODE`                      | `auto`                                  | gate mode: `auto`, `api`, `local`                                                       |
+| `contextWindow`                  | `VMEM_CONTEXT_WINDOW`            | model's                                 | caps the effective window (`model.contextWindow - compaction.reserveTokens` when unset) |
+| `hotWindowTurns`                 | `VMEM_HOT_WINDOW`                | `8`                                     | protected recent turns (capped at `30%` of window, `15%` on forced flushes, floor `2`)  |
+| `minBatchTokens`                 | `VMEM_MIN_BATCH_TOKENS`          | adaptive (`35%` of window, `[4k, 20k]`) | smallest cold batch worth its invalidation                                              |
+| `minimumRequestsSinceCompaction` | `VMEM_MIN_REQUESTS_BETWEEN`      | `2`                                     | requests between folds; an imminent ceiling or emergency compaction ignores it          |
+| `firstCompactionRequestScale`    | `VMEM_FIRST_FOLD_SCALE`          | `2`                                     | horizon multiplier before the first fold (no cache debt yet)                            |
+| `estimatedRemainingTurns`        | `VMEM_ESTIMATED_REMAINING_TURNS` | `12`                                    | fallback horizon `R` before anything is measured                                        |
+| `cachePriceRatio`                | `VMEM_CACHE_PRICE_RATIO`         | derived                                 | cache read/write price ratio `c` (`w` from `model.cost.cacheWrite`)                     |
+| `hardCeilingRatio`               | `VMEM_HARD_CEILING`              | `0.80`                                  | safety ceiling; imminent-overflow bypass at `0.95`                                      |
+| `localHighWaterRatio`            | `VMEM_LOCAL_HIGH_WATER`          | `0.65`                                  | local fixed-KV gate; same `0.95` bypass                                                 |
+| `maxReadRefBytes`                | `VMEM_READ_REF_MAX_BYTES`        | `32768`                                 | bytes per `read_ref` call before paginating (`0` disables)                              |
+| `retentionDays`                  | `VMEM_RETENTION_DAYS`            | `7`                                     | prune expired session dirs on `session_start` (`0` disables)                            |
+| `enableHsaEmptyWrap`             | `VMEM_HSA_EMPTY_WRAP`            | `true`                                  | wrap silent empty search results                                                        |
+| `skipCustomTypes`                | `VMEM_SKIP_CUSTOM_TYPES`         | `[]`                                    | customTypes excluded from summaries                                                     |
+| `compaction.enabled`             | `VMEM_INTERCEPT_COMPACT`         | `true`                                  | master switch for `session_before_compact`                                              |
+| `compaction.mode`                | `VMEM_COMPACTION`                | `vmem`                                  | `vmem` = deterministic summary, `delegate` = Pi's own                                   |
 
 In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstudio`, `basalt`,
 `localhost`, `127.0.0.1`, and zero-cost LAN/Tailscale endpoints such as `192.168.x.x`, `10.x.x.x`,
 `100.64.0.0/10`, `*.ts.net`) take the local gate; hosted APIs take the break-even gate.
 
-> **Compaction is Pi's decision, folding is ours.** vctx cancels a threshold compaction only when
+> **Compaction is Pi's decision, folding is ours.** vmem cancels a threshold compaction only when
 > Pi's own measured `preparation.tokensBefore`, minus `0.8 *` reclaimable tokens, lands under the
 > ceiling. It never cancels on its own `chars/token` estimate, and `manual` / `willRetry` never
 > cancel. Because `{ cancel: true }` short-circuits later `session_before_compact` handlers,
 > pre-compaction side-effect extensions (e.g. `memory-flush`) should load **after** pi-vmem, or set
-> `VCTX_INTERCEPT_COMPACT=0`.
+> `VMEM_INTERCEPT_COMPACT=0`.
 
 ## Commands & tools
 
 **Tool `read_ref({ id, startLine?, endLine? })`** — page a folded payload back in and pin it.
 `id: "manifest"` reads the L2 event ledger.
 
-**`/vctx`** — `status` (gate mode, effective window, pricing, hit rate, flush/fault counts, pins),
+**`/vmem`** — `status` (gate mode, effective window, pricing, hit rate, flush/fault counts, pins),
 `manifest`, `flush` (immediate batch fold), `pins`, `unpin <artifactKey>`.
 
 ## Benchmarks
@@ -119,7 +119,7 @@ the Harness Sensitivity Audit (`arXiv:2612.06911`).
 
 ## Credit
 
-This is a fork of **pi-vctx**, the cache-safe virtual context engine it began as, renamed because two
+This is a fork of **pi-vmem**, the cache-safe virtual context engine it began as, renamed because two
 other projects shaped what it folds in:
 
 - **[pi-vcc](https://github.com/sting8k/pi-vcc)** (MIT) — the deterministic, no-LLM compaction. `rank.ts`

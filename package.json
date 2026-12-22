@@ -1,9 +1,8 @@
 {
   "name": "pi-vmem",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "packageManager": "pnpm@12.15.0",
   "license": "MIT",
-  "private": true,
   "description": "Cache-safe Virtual Context Engine for @earendil-works/pi-coding-agent with standalone Pi-agnostic core.",
   "type": "module",
   "main": "./dist/src/index.js",

@@ -1,24 +1,24 @@
 export type GateMode = "auto" | "api" | "local";
 export type ResolvedGateMode = "api" | "local";
 
-export interface VctxTextBlock {
+export interface VmemTextBlock {
   readonly type: "text";
   readonly text: string;
 }
 
-export interface VctxImageBlock {
+export interface VmemImageBlock {
   readonly type: "image";
   readonly data: string;
   readonly mimeType: string;
 }
 
-export interface VctxGenericBlock {
+export interface VmemGenericBlock {
   readonly type: string;
 }
 
-export type VctxContentBlock = VctxTextBlock | VctxImageBlock | VctxGenericBlock;
+export type VmemContentBlock = VmemTextBlock | VmemImageBlock | VmemGenericBlock;
 
-export interface VctxMessageLike {
+export interface VmemMessageLike {
   readonly role: string;
   readonly content?: unknown;
   readonly toolCallId?: string;
@@ -30,7 +30,7 @@ export interface VctxMessageLike {
   readonly nestedCalls?: { calls?: Array<{ name?: string }> };
 }
 
-export interface VctxToolResultLike extends VctxMessageLike {
+export interface VmemToolResultLike extends VmemMessageLike {
   readonly role: "toolResult";
   readonly toolCallId: string;
   readonly toolName?: string;
@@ -163,20 +163,20 @@ export interface RecordToolResultInput {
   toolCallId: string;
   toolName: string;
   input: Record<string, unknown>;
-  content: readonly VctxContentBlock[];
+  content: readonly VmemContentBlock[];
   isError: boolean;
   parentToolCallId?: string;
 }
 
 export interface RecordToolResultOutput {
   refRecord?: RefRecord;
-  wrappedContent?: VctxTextBlock[];
+  wrappedContent?: VmemTextBlock[];
   didWrapHsa: boolean;
   detectedFault: boolean;
   pinnedArtifactKey?: string;
 }
 
-export interface ProjectMessagesResult<TMessage extends VctxMessageLike> {
+export interface ProjectMessagesResult<TMessage extends VmemMessageLike> {
   messages: TMessage[];
   didFlush: boolean;
   didModify: boolean;
@@ -195,7 +195,7 @@ export interface EmergencyFoldEstimate {
   projectedTokensAfter: number;
 }
 
-export interface ForceBatchFoldResult<TMessage extends VctxMessageLike> {
+export interface ForceBatchFoldResult<TMessage extends VmemMessageLike> {
   messages: TMessage[];
   didFlush: boolean;
   foldedCount: number;

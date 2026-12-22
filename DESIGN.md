@@ -19,7 +19,7 @@ it, _what_ to evict, and how to bring it back losslessly — without ever callin
 ```mermaid
 graph BT
   subgraph adapter["Pi adapter: the only Pi-aware file"]
-    IDX["index.ts<br/>hooks, read_ref tool, /vctx command,<br/>journal + checkpoint entries"]
+    IDX["index.ts<br/>hooks, read_ref tool, /vmem command,<br/>journal + checkpoint entries"]
   end
   subgraph core["src/core: zero Pi imports"]
     TYPES["types.ts<br/>messages, config, checkpoint, decisions"]
@@ -88,7 +88,7 @@ sequenceDiagram
   Note over ENG: observe horizon, repay debt,<br/>evaluate gate, maybe fold
   ENG-->>IDX: projected messages + folded refs
   IDX->>ST: write ref files for folded payloads
-  IDX->>Pi: appendEntry(vctx-journal), appendEntry(checkpoint)
+  IDX->>Pi: appendEntry(vmem-journal), appendEntry(checkpoint)
 
   Pi->>IDX: before_provider_request
   IDX->>Pi: meter.recordRequest (LCP hit rate), status bar
@@ -165,14 +165,14 @@ flowchart TD
   B -- yes --> C["never cancel;<br/>build deterministic summary anyway"]
   B -- no --> D{"Pi's measured tokensBefore -<br/>0.8 * reclaimable < ceiling?"}
   D -- yes --> E["cancel: true + deterministic summary<br/>(details.compactor = pi-vmem)"]
-  D -- no --> F{"can vctx build a summary?<br/>not delegate mode, has firstKeptEntryId,<br/>non-empty result"}
+  D -- no --> F{"can vmem build a summary?<br/>not delegate mode, has firstKeptEntryId,<br/>non-empty result"}
   F -- yes --> G["deterministic summary"]
   F -- no --> H["undefined: Pi's own path runs"]
   C --> G
   G --> I["Pi's cut + measured tokens,<br/>size-relative budget, ranked sections"]
 ```
 
-The invariant that took the longest to learn: **never cancel on vctx's own estimate**. Mixing a
+The invariant that took the longest to learn: **never cancel on vmem's own estimate**. Mixing a
 measured token count with a `chars/token` estimate once wedged sessions into permanent cancelled
 compactions. Only Pi's measured number, discounted, may cancel — and only for threshold/overflow.
 
@@ -196,13 +196,13 @@ Budget is size-relative (`1100`-`2000` tokens, `15` tokens per block) and calibr
 
 ```mermaid
 graph LR
-  subgraph disk[".pi/vctx/session-id/"]
+  subgraph disk[".pi/vmem/session-id/"]
     REFS["refs/obs_NNN.txt<br/>0600, O_EXCL"]
     MET["metrics.jsonl<br/>LCP hit rate per turn"]
   end
   subgraph entries["Pi session entries"]
     CKPT["checkpoint:<br/>foldedMap, refs, L2 manifest,<br/>flush/fault counts, horizon, debt"]
-    JRN["vctx-journal:<br/>fold + compaction decisions"]
+    JRN["vmem-journal:<br/>fold + compaction decisions"]
   end
 
   ENGINE2["engine"] --> REFS

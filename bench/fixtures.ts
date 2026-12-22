@@ -5,7 +5,7 @@ export interface BenchmarkTask {
   id: string;
   title: string;
   arms: Array<"vanilla" | "pi-vmem" | "naive-rolling">;
-  vctxEnv: Record<string, string>;
+  vmemEnv: Record<string, string>;
   naiveRollingEnv: Record<string, string>;
   /** Optional default effective context budget (tokens) enforced via workspace .pi/settings.json for BOTH arms. */
   defaultContextBudget?: number;
@@ -54,16 +54,16 @@ export const BENCHMARK_TASKS: readonly BenchmarkTask[] = [
     id: "long-horizon-audit",
     title: "Long-Horizon 14-Module Audit & 3-Bug Fix",
     arms: ["vanilla", "pi-vmem", "naive-rolling"],
-    vctxEnv: {
-      VCTX_HOT_WINDOW: "4",
-      VCTX_MIN_BATCH_TOKENS: "10000",
-      VCTX_ESTIMATED_REMAINING_TURNS: "12",
+    vmemEnv: {
+      VMEM_HOT_WINDOW: "4",
+      VMEM_MIN_BATCH_TOKENS: "10000",
+      VMEM_ESTIMATED_REMAINING_TURNS: "12",
     },
     naiveRollingEnv: {
-      VCTX_HOT_WINDOW: "4",
-      VCTX_MIN_BATCH_TOKENS: "1",
-      VCTX_CACHE_PRICE_RATIO: "0.99",
-      VCTX_ESTIMATED_REMAINING_TURNS: "100",
+      VMEM_HOT_WINDOW: "4",
+      VMEM_MIN_BATCH_TOKENS: "1",
+      VMEM_CACHE_PRICE_RATIO: "0.99",
+      VMEM_ESTIMATED_REMAINING_TURNS: "100",
     },
     setup(workDir: string): void {
       writeRel(workDir, "package.json", JSON.stringify({ name: "bench-orders", type: "module" }, null, 2));
@@ -195,11 +195,11 @@ Follow these steps in order:
     id: "page-fault-pin",
     title: "Demand Page-In via read_ref & Fault Pinning",
     arms: ["vanilla", "pi-vmem"],
-    vctxEnv: {
-      VCTX_HOT_WINDOW: "3",
-      VCTX_MIN_BATCH_TOKENS: "8000",
-      VCTX_CACHE_PRICE_RATIO: "0.1",
-      VCTX_ESTIMATED_REMAINING_TURNS: "12",
+    vmemEnv: {
+      VMEM_HOT_WINDOW: "3",
+      VMEM_MIN_BATCH_TOKENS: "8000",
+      VMEM_CACHE_PRICE_RATIO: "0.1",
+      VMEM_ESTIMATED_REMAINING_TURNS: "12",
     },
     naiveRollingEnv: {},
     setup(workDir: string): void {
@@ -294,7 +294,7 @@ Follow these steps strictly in order:
     id: "hsa-empty-recovery",
     title: "Short-Horizon HSA Empty-Result Recovery",
     arms: ["vanilla", "pi-vmem"],
-    vctxEnv: {},
+    vmemEnv: {},
     naiveRollingEnv: {},
     setup(workDir: string): void {
       writeRel(workDir, "package.json", JSON.stringify({ name: "bench-rebates", type: "module" }, null, 2));
@@ -343,8 +343,8 @@ There is an off-by-one bug in the rebate function (previously named \`calculateL
     id: "compaction-gauntlet",
     title: "Context-Capped Compaction & Lossless-Recall Gauntlet (Vanilla vs. Default pi-vmem)",
     arms: ["vanilla", "pi-vmem"],
-    // Zero hardcoded VCTX_* overrides: tests pure dynamic defaults (effective window, c, w, adaptive minBatchTokens).
-    vctxEnv: {},
+    // Zero hardcoded VMEM_* overrides: tests pure dynamic defaults (effective window, c, w, adaptive minBatchTokens).
+    vmemEnv: {},
     naiveRollingEnv: {},
     defaultContextBudget: 40_000,
     defaultKeepRecentTokens: 10_000,

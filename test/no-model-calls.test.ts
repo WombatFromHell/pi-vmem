@@ -32,6 +32,6 @@ describe("no model calls outside the foreground turn", () => {
         if (text.includes(token)) hits.push(`${file}: ${token}`);
       }
     }
-    assert.deepEqual(hits, [], `vctx must not call a model:\n${hits.join("\n")}`);
+    assert.deepEqual(hits, [], `vmem must not call a model:\n${hits.join("\n")}`);
   });
 });

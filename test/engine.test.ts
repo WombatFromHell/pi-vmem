@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { VirtualContextEngine } from "../src/core/engine.ts";
-import type { VctxMessageLike } from "../src/core/types.ts";
+import type { VmemMessageLike } from "../src/core/types.ts";
 
-interface TestMessage extends VctxMessageLike {
+interface TestMessage extends VmemMessageLike {
   role: "user" | "assistant" | "toolResult";
   content: Array<{ type: "text"; text: string }>;
   toolCallId?: string;
@@ -863,7 +863,7 @@ describe("VirtualContextEngine", () => {
       const payload = generateFileLines("module", 50, 80);
       const leadingSys = { role: "system", content: "Leading prompt" };
       const midSys = { role: "system", content: "Mid-conversation tool delta" };
-      const messages: VctxMessageLike[] = [
+      const messages: VmemMessageLike[] = [
         leadingSys,
         makeUser("Inspect", 1),
         {
@@ -925,7 +925,7 @@ describe("proven savings", () => {
   };
 
   it("counts a duplicated tool call once", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-proven-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-proven-"));
     try {
       const engine = new VirtualContextEngine(config("proven-dup", tempDir));
       // Turns 8-10 reuse turn 1's tool call id: 10 results, 8 distinct artifacts.
@@ -938,7 +938,7 @@ describe("proven savings", () => {
   });
 
   it("claims nothing for results that already read as their handles", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-proven-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-proven-"));
     try {
       const engine = new VirtualContextEngine(config("proven-handle", tempDir));
       const first = engine.projectMessages(coldTurns((t) => `tc_${t}`), runtime);
@@ -977,7 +977,7 @@ describe("cadence", () => {
   };
 
   it("does not fold two turns in a row", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-cadence-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-cadence-"));
     try {
       const engine = coldEngine("cadence", tempDir);
       assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold is allowed");
@@ -989,7 +989,7 @@ describe("cadence", () => {
   });
 
   it("never lets the cooldown block an emergency fold", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-cadence-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-cadence-"));
     try {
       // The cooldown gates the projection path only: compaction must always be able to fold.
       const engine = coldEngine("cadence-forced", tempDir, { minBatchTokens: 200 });
@@ -1001,7 +1001,7 @@ describe("cadence", () => {
   });
 
   it("narrows the gate to the measured horizon once there is one", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-horizon-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-horizon-"));
     try {
       const engine = coldEngine("horizon", tempDir, { minimumRequestsSinceCompaction: 1 });
       const first = engine.projectMessages(turn(6), runtime);
@@ -1017,7 +1017,7 @@ describe("cadence", () => {
   });
 
   it("makes the next fold repay what the last one cost", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-debt-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-debt-"));
     try {
       const engine = coldEngine("debt", tempDir, { minimumRequestsSinceCompaction: 1 });
       assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold pays no debt");
@@ -1033,7 +1033,7 @@ describe("cadence", () => {
   });
 
   it("keeps the measured horizon across a restart", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-horizon-persist-"));
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-horizon-persist-"));
     try {
       const engine = coldEngine("horizon-persist", tempDir, { minimumRequestsSinceCompaction: 1 });
       let history: TestMessage[] = [makeUser("task 1", 1)];

@@ -1,5 +1,5 @@
 /**
- * Ported from pi-vcc `src/core/token-estimate.ts` so vctx's token math stops
+ * Ported from pi-vcc `src/core/token-estimate.ts` so vmem's token math stops
  * guessing. Calibration matters because every gate decision divides chars by
  * this ratio; a wrong ratio mis-times folding by the same factor.
  */

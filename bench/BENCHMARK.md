@@ -6,7 +6,7 @@ Every result below was measured on the **final codebase** (`hotWindowMaxRatio = 
 
 - **Tier 1 (`bench/tier1-replay.ts`):** Deterministic replay of 6 anonymized real long-horizon Pi sessions (`190-326` turns, `166k-368k` peak raw tokens) through 3 arms (`vanilla`, `naive-rolling`, `pi-vmem`), scored with `OwnCacheMeter` (`H_t = min(P_t, LCP_t)`).
 - **Tier 2 (`bench/tier2-live-ab.ts`):** Live 1-to-1 paired headless Pi (`--mode json`) A/B runs on isolated synthetic repos (`bench/fixtures.ts`) with objective `node --test` verifiers and unique per-run prompt nonces to eliminate cross-arm prefix-cache leakage.
-- **Zero manual tuning:** Every live `pi-vmem` run uses pure default configuration (zero `VCTX_*` env overrides) against native vanilla Pi under an identical `40k` effective context budget configured via workspace `.pi/settings.json` (`compaction.reserveTokens = model.contextWindow - 40000`, `keepRecentTokens = 10000`).
+- **Zero manual tuning:** Every live `pi-vmem` run uses pure default configuration (zero `VMEM_*` env overrides) against native vanilla Pi under an identical `40k` effective context budget configured via workspace `.pi/settings.json` (`compaction.reserveTokens = model.contextWindow - 40000`, `keepRecentTokens = 10000`).
 
 ---
 

@@ -1,7 +1,7 @@
 /**
  * Request horizon: how many more requests this task is likely to run.
  *
- * Ported from SoL-Pi's `estimateRequestHorizon`. vctx's gate multiplies savings by
+ * Ported from SoL-Pi's `estimateRequestHorizon`. vmem's gate multiplies savings by
  * `estimatedRemainingTurns`, a config guess; this replaces the guess with intervals
  * measured from the session, so a long-running task earns a longer horizon than a
  * short one instead of inheriting a constant.
@@ -48,7 +48,7 @@ export function estimateRequestHorizon(
 }
 
 /**
- * Tracks requests between boundaries. A boundary is a new user message: vctx does not
+ * Tracks requests between boundaries. A boundary is a new user message: vmem does not
  * read plan steps, and a new instruction is the closest available task unit.
  */
 export class HorizonTracker {

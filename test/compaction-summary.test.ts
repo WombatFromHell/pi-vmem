@@ -2,11 +2,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildDeterministicSummary, summaryBudgetChars } from "../src/core/compaction-summary.ts";
-import type { VctxMessageLike } from "../src/core/types.ts";
+import type { VmemMessageLike } from "../src/core/types.ts";
 
-const user = (text: string): VctxMessageLike => ({ role: "user", content: text });
-const assistant = (text: string): VctxMessageLike => ({ role: "assistant", content: text });
-const toolResult = (toolName: string, text: string, isError = false): VctxMessageLike => ({
+const user = (text: string): VmemMessageLike => ({ role: "user", content: text });
+const assistant = (text: string): VmemMessageLike => ({ role: "assistant", content: text });
+const toolResult = (toolName: string, text: string, isError = false): VmemMessageLike => ({
   role: "toolResult",
   toolName,
   content: [{ type: "text", text }],
@@ -146,7 +146,7 @@ it("excludes configured customTypes from the summary input", () => {
       role: "custom",
       customType: "auto-continue",
       content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
-    } as unknown as VctxMessageLike;
+    } as unknown as VmemMessageLike;
     const out = buildDeterministicSummary({
       messagesToSummarize: [user("real task"), boilerplate, assistant("real answer")],
       turnPrefixMessages: [],
@@ -163,7 +163,7 @@ it("excludes configured customTypes from the summary input", () => {
       role: "custom",
       customType: "auto-continue",
       content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
-    } as unknown as VctxMessageLike;
+    } as unknown as VmemMessageLike;
     const out = buildDeterministicSummary({
       messagesToSummarize: [user("real task"), boilerplate],
       turnPrefixMessages: [],

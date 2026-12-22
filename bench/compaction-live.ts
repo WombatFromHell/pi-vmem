@@ -2,14 +2,14 @@
  * Live compaction check with no model in the loop.
  *
  * Drives a real Pi session through RPC mode and asks it to compact a restored fixture session.
- * vctx's `session_before_compact` handler answers with the deterministic summary, so Pi never
+ * vmem's `session_before_compact` handler answers with the deterministic summary, so Pi never
  * reaches its LLM summarizer: the run proves the wiring end to end without loading a model.
  *
  *   node bench/compaction-live.ts [model] [turns]     default: strata/strata 200
  *
  * Exits non-zero unless the compaction entry in the session log says `compactor: "pi-vmem"`.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -105,6 +105,14 @@ async function runCompact(file: string): Promise<{ ok: boolean; error?: string }
   return result;
 }
 
+// Which pi wins is not obvious: `pnpm run`/`pnpm exec` prepend node_modules/.bin, so they run the
+// devDependency, while a bare `node` run uses the installed pi. Print it so a failure is readable.
+function describePi(): string {
+  const which = spawnSync("which", ["pi"], { encoding: "utf8" }).stdout?.trim() ?? "pi";
+  const version = spawnSync(which, ["--version"], { encoding: "utf8" }).stdout?.trim() || "?";
+  return `${which} ${version}`;
+}
+
 async function main(): Promise<void> {
   const dir = mkdtempSync(path.join(tmpdir(), "pi-vmem-compact-"));
   const file = path.join(dir, "fixture.jsonl");
@@ -112,9 +120,10 @@ async function main(): Promise<void> {
   const assistantsBefore = countAssistantMessages(readFileSync(file, "utf8"));
 
   try {
+    const pi = describePi();
     const { ok, error } = await runCompact(file);
     if (!ok) {
-      console.error(`FAIL: compact did not succeed: ${error ?? "unknown"}`);
+      console.error(`FAIL: compact did not succeed: ${error ?? "unknown"} [pi: ${pi}]`);
       process.exitCode = 1;
       return;
     }
@@ -144,7 +153,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    console.log(`PASS: compacted live via RPC, compactor=pi-vmem, no model call (${MODEL}, ${TURNS} turns)`);
+    console.log(`PASS: compacted live via RPC, compactor=pi-vmem, no model call (${MODEL}, ${TURNS} turns, ${pi})`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

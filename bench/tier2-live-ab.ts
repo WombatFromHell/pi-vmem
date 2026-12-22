@@ -68,13 +68,13 @@ function percentile(values: number[], p: number): number {
   return sorted[idx] ?? 0;
 }
 
-function readLatestVctxMetrics(workDir: string): MeterSummary | undefined {
-  const vctxRoot = path.join(workDir, ".pi", "vctx");
-  if (!existsSync(vctxRoot)) return undefined;
+function readLatestVmemMetrics(workDir: string): MeterSummary | undefined {
+  const vmemRoot = path.join(workDir, ".pi", "vmem");
+  if (!existsSync(vmemRoot)) return undefined;
 
-  const sessionDirs = readdirSync(vctxRoot);
+  const sessionDirs = readdirSync(vmemRoot);
   for (const dir of sessionDirs) {
-    const metricsFile = path.join(vctxRoot, dir, "metrics.jsonl");
+    const metricsFile = path.join(vmemRoot, dir, "metrics.jsonl");
     if (!existsSync(metricsFile)) continue;
     const raw = readFileSync(metricsFile, "utf8").trim();
     if (!raw) continue;
@@ -176,7 +176,7 @@ async function runSingleArm(
   } else {
     args.push("--tools", "read,grep,find,ls,edit,write,bash,read_ref");
     args.push("-e", PI_EXTENSION_PATH);
-    const overrides = arm === "naive-rolling" ? task.naiveRollingEnv : task.vctxEnv;
+    const overrides = arm === "naive-rolling" ? task.naiveRollingEnv : task.vmemEnv;
     for (const [k, v] of Object.entries(overrides)) {
       env[k] = v;
     }
@@ -310,7 +310,7 @@ async function runSingleArm(
   });
   const passed = !timedOut && verifyRes.status === 0;
 
-  const meter = arm === "vanilla" ? undefined : readLatestVctxMetrics(workDir);
+  const meter = arm === "vanilla" ? undefined : readLatestVmemMetrics(workDir);
 
   let providerInputTokens = 0;
   let providerOutputTokens = 0;

@@ -10,8 +10,8 @@ import type {
 import { Type } from "typebox";
 import {
   hasExplicitOverride,
-  parseVctxConfig,
-  resolveVctxConfig,
+  parseVmemConfig,
+  resolveVmemConfig,
 } from "./core/config.ts";
 import {
   computeAdaptiveMinBatchTokens,
@@ -25,13 +25,16 @@ import {
   type EngineConfigInput,
   type GateDecisionReason,
   type RuntimeContextInfo,
-  type VctxMessageLike,
+  type VmemMessageLike,
 } from "./core/index.ts";
 import { buildDeterministicSummary, summaryBudgetChars } from "./core/compaction-summary.ts";
 import { calibrateCharsPerToken, estimateMessageContentChars } from "./core/token-estimate.ts";
 
-const CHECKPOINT_ENTRY_TYPE = "vctx-checkpoint";
-const STATUS_KEY = "vctx";
+const CHECKPOINT_ENTRY_TYPE = "vmem-checkpoint";
+// shortcut: sessions written before the vctx -> vmem rename carry the old customType; still read
+// them so resumed sessions keep their fold state. Drop once no live session predates the rename.
+const LEGACY_CHECKPOINT_ENTRY_TYPES = new Set(["vctx-checkpoint"]);
+const STATUS_KEY = "vmem";
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 const MS_PER_DAY = 86_400_000;
@@ -56,32 +59,32 @@ const ReadRefParams = Type.Object({
 });
 
 const CONFIG_PATH =
-  process.env.VCTX_CONFIG_PATH?.trim() ||
+  process.env.VMEM_CONFIG_PATH?.trim() ||
   path.join(os.homedir(), ".pi", "agent", "pi-vmem-config.json");
 
 function loadFileConfig() {
   try {
-    return parseVctxConfig(fs.readFileSync(CONFIG_PATH, "utf8"));
+    return parseVmemConfig(fs.readFileSync(CONFIG_PATH, "utf8"));
   } catch {
     return {};
   }
 }
 
 const FILE_CONFIG = loadFileConfig();
-const vctxConfig = () => resolveVctxConfig(FILE_CONFIG, process.env);
+const vmemConfig = () => resolveVmemConfig(FILE_CONFIG, process.env);
 function buildConfig(sessionId: string, cwd: string): EngineConfigInput {
   return {
     sessionId,
-    storageRoot: path.join(cwd, ".pi", "vctx"),
-    hotWindowTurns: vctxConfig().hotWindowTurns,
-    minBatchTokens: vctxConfig().minBatchTokens,
-    cachePriceRatio: vctxConfig().cachePriceRatio,
-    localHighWaterRatio: vctxConfig().localHighWaterRatio,
-    estimatedRemainingTurns: vctxConfig().estimatedRemainingTurns,
-    hardCeilingRatio: vctxConfig().hardCeilingRatio,
-    mode: vctxConfig().mode,
-    enableHsaEmptyWrap: vctxConfig().enableHsaEmptyWrap,
-    maxReadRefBytes: vctxConfig().maxReadRefBytes,
+    storageRoot: path.join(cwd, ".pi", "vmem"),
+    hotWindowTurns: vmemConfig().hotWindowTurns,
+    minBatchTokens: vmemConfig().minBatchTokens,
+    cachePriceRatio: vmemConfig().cachePriceRatio,
+    localHighWaterRatio: vmemConfig().localHighWaterRatio,
+    estimatedRemainingTurns: vmemConfig().estimatedRemainingTurns,
+    hardCeilingRatio: vmemConfig().hardCeilingRatio,
+    mode: vmemConfig().mode,
+    enableHsaEmptyWrap: vmemConfig().enableHsaEmptyWrap,
+    maxReadRefBytes: vmemConfig().maxReadRefBytes,
   };
 }
 
@@ -90,7 +93,7 @@ function deriveModelCachePricing(ctx: ExtensionContext): {
   cacheWriteMultiplier?: number;
   source: "env" | "model" | "default";
 } {
-  // Explicit VCTX_CACHE_PRICE_RATIO env override always wins.
+  // Explicit VMEM_CACHE_PRICE_RATIO env override always wins.
   const hasOverride = hasExplicitOverride("cachePriceRatio", FILE_CONFIG, process.env);
 
   const cost = ctx.model?.cost;
@@ -134,7 +137,7 @@ function resolveEffectiveContextWindow(pi: ExtensionAPI, ctx: ExtensionContext):
   }
 
   const usableWindow = Math.max(8_192, rawWindow - reserveTokens);
-  const cap = vctxConfig().contextWindow;
+  const cap = vmemConfig().contextWindow;
   if (cap !== undefined) return Math.min(usableWindow, cap);
   return usableWindow;
 }
@@ -186,7 +189,7 @@ export function estimateToolTokens(pi: ExtensionAPI, charsPerToken: number): num
 }
 
 function computeProjectedEquivChars(
-  messages: readonly VctxMessageLike[],
+  messages: readonly VmemMessageLike[],
   systemPrompt: string,
   toolTokens: number,
 ): number {
@@ -230,7 +233,7 @@ export function formatAutoFlushNotification(
  */
 function deterministicCompaction(
   event: SessionBeforeCompactEvent,
-  config: ReturnType<typeof resolveVctxConfig>,
+  config: ReturnType<typeof resolveVmemConfig>,
   fallbackCharsPerToken: number | undefined,
 ): { compaction: CompactionResult } | undefined {
   if (config.compaction.mode === "delegate") return undefined;
@@ -248,8 +251,8 @@ function deterministicCompaction(
   const charsPerToken = calibration.mode === "calibrated" ? calibration.charsPerToken : (fallbackCharsPerToken ?? 4);
 
   const summary = buildDeterministicSummary({
-    messagesToSummarize: preparation.messagesToSummarize as VctxMessageLike[],
-    turnPrefixMessages: preparation.turnPrefixMessages as VctxMessageLike[],
+    messagesToSummarize: preparation.messagesToSummarize as VmemMessageLike[],
+    turnPrefixMessages: preparation.turnPrefixMessages as VmemMessageLike[],
     isSplitTurn: preparation.isSplitTurn,
     previousSummary: preparation.previousSummary,
     fileOps: preparation.fileOps,
@@ -293,9 +296,9 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     stallWarned,
   });
 
-  // One entry per decision, so "did vctx fold, and what did it cost" is readable
+  // One entry per decision, so "did vmem fold, and what did it cost" is readable
   // from the session log. Never throws into the request path.
-  const JOURNAL_ENTRY_TYPE = "vctx-journal";
+  const JOURNAL_ENTRY_TYPE = "vmem-journal";
   const journal = (entry: Record<string, unknown>): void => {
     try {
       pi.appendEntry(JOURNAL_ENTRY_TYPE, entry);
@@ -368,7 +371,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     const cacheText = m.warmTurns > 0 ? formatPercent(m.warmCumulativeHitRate) : "--";
     ctx.ui.setStatus(
       STATUS_KEY,
-      `vctx[${mode}] cache:${cacheText} folded:${stats.foldedCount} pins:${stats.pinnedCount} flushes:${stats.flushCount}`,
+      `vmem[${mode}] cache:${cacheText} folded:${stats.foldedCount} pins:${stats.pinnedCount} flushes:${stats.flushCount}`,
     );
   };
 
@@ -376,7 +379,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     const sessionId = ctx.sessionManager.getSessionId() || "default";
     const config = buildConfig(sessionId, ctx.cwd);
     if (pruneOldSessions) {
-      const retentionDays = vctxConfig().retentionDays;
+      const retentionDays = vmemConfig().retentionDays;
       if (retentionDays > 0) {
         try {
           VirtualContextStore.pruneExpiredSessions(
@@ -400,7 +403,10 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
 
     const checkpoints: unknown[] = [];
     for (const entry of ctx.sessionManager.getBranch()) {
-      if (entry.type === "custom" && entry.customType === CHECKPOINT_ENTRY_TYPE) {
+      if (
+        entry.type === "custom" &&
+        (entry.customType === CHECKPOINT_ENTRY_TYPE || LEGACY_CHECKPOINT_ENTRY_TYPES.has(entry.customType))
+      ) {
         checkpoints.push(entry.data);
       }
     }
@@ -535,7 +541,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_before_compact", (event, ctx) => {
-    if (!vctxConfig().compaction.enabled) {
+    if (!vmemConfig().compaction.enabled) {
       return undefined;
     }
     // Manual /compact and retries never *cancel* (invariant 6), but they still get our
@@ -546,7 +552,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     const runtimeInfo = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
     const messages = ctx.sessionManager.buildSessionProjection().messages;
     // Pi's own pre-compaction count is the only authority for "are we over the line"; it is the
-    // number Pi's threshold rule uses. vctx's chars/4 estimate only says how much folding could
+    // number Pi's threshold rule uses. vmem's chars/4 estimate only says how much folding could
     // reclaim. Cancelling on the estimate alone is what wedged the session: every turn cancelled,
     // nothing ever shrank.
     const estimate = active.canEmergencyFold(
@@ -577,7 +583,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
           );
         }
       }
-      const result = deterministicCompaction(event, vctxConfig(), observedCharsPerToken);
+      const result = deterministicCompaction(event, vmemConfig(), observedCharsPerToken);
       journal({
         kind: "compact",
         reason: event.reason,
@@ -651,7 +657,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerCommand("vctx", {
+  pi.registerCommand("vmem", {
     description: "Inspect or control the Virtual Context Engine (status | manifest | flush | pins | unpin <key>)",
     getArgumentCompletions: (prefix) => {
       const subcommands = ["status", "manifest", "flush", "pins", "unpin"];
@@ -720,7 +726,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
         }
         case "unpin": {
           if (!arg) {
-            ctx.ui.notify("Usage: /vctx unpin <artifactKey>", "warning");
+            ctx.ui.notify("Usage: /vmem unpin <artifactKey>", "warning");
             return;
           }
           const removed = active.unpinArtifact(arg);
@@ -735,7 +741,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
         }
         default: {
           ctx.ui.notify(
-            `Unknown /vctx subcommand "${subcommand}". Use: status | manifest | flush | pins | unpin <key>`,
+            `Unknown /vmem subcommand "${subcommand}". Use: status | manifest | flush | pins | unpin <key>`,
             "warning",
           );
         }
