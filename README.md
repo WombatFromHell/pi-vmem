@@ -174,7 +174,7 @@ or unparseable file falls back to defaults with one warning.
 ## Compaction
 
 Folding stays the first line: cold tool results become `obs_` handles the model can restore with
-`read_ref`. When folding cannot clear the ceiling, vctx writes a deterministic summary instead of
-calling a model — Pi's own cut (`firstKeptEntryId`) and token count, a size-relative budget, and
+`read_ref`. When folding cannot clear the ceiling — and for every manual `/compact`, which never
+cancels — vctx writes a deterministic summary instead of calling a model — Pi's own cut (`firstKeptEntryId`) and token count, a size-relative budget, and
 sections ranked so errors and edits outrank narration. It never cancels compaction; every failure
 path falls through to Pi's own.

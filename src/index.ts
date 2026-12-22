@@ -473,10 +473,9 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     if (!vctxConfig().compaction.enabled) {
       return undefined;
     }
-    // Respect explicit manual /compact and overflow retries that require Pi's retry path.
-    if (event.reason === "manual" || event.willRetry) {
-      return undefined;
-    }
+    // Manual /compact and retries never *cancel* (invariant 6), but they still get our
+    // summary: passing them through is what sent an explicit /compact to the LLM.
+    const neverCancel = event.reason === "manual" || event.willRetry;
 
     const active = ensureEngine(ctx);
     const runtimeInfo = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
@@ -491,8 +490,8 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
       event.preparation?.tokensBefore,
     );
 
-    // Nothing eligible, or folding cannot clear Pi's count -> let Pi compact.
-    if (!estimate.canFold) {
+    // Nothing eligible, or folding cannot clear Pi's count -> summarize deterministically.
+    if (neverCancel || !estimate.canFold) {
       // Loop guard: a pass-through at the same count means compaction ran and reclaimed nothing.
       // Compaction is lossy, so warn once per stall episode instead of looping silently.
       const before = event.preparation?.tokensBefore;

@@ -386,7 +386,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
     }
   });
 
-  it("handles session_before_compact Cases A, B, C, manual/retry passthrough, and VCTX_INTERCEPT_COMPACT=0", () => {
+  it("handles session_before_compact Cases A, B, C, deterministic manual/retry, and VCTX_INTERCEPT_COMPACT=0", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-compact-"));
     try {
       const harness = createMockHarness({
@@ -400,13 +400,34 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       for (const te of toolEvents) harness.emit("tool_result", te);
       harness.setProjectionMessages(messages);
 
-      // Manual /compact and willRetry always pass through to Pi.
+      // Manual /compact and retries must NOT reach Pi's LLM summarizer: they get our
+      // deterministic summary, and never a cancel (invariant 6).
+      const prep = {
+        firstKeptEntryId: "entry-keep",
+        messagesToSummarize: [{ role: "user", content: "manual compaction target" }],
+        turnPrefixMessages: [],
+        isSplitTurn: false,
+        tokensBefore: 120_000,
+        fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+        settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+      };
+      for (const reason of ["manual", "threshold", "overflow"] as const) {
+        for (const willRetry of [false, true]) {
+          const res = harness.emit("session_before_compact", { reason, willRetry, preparation: prep }) as
+            | { cancel?: boolean; compaction?: { firstKeptEntryId: string; details?: { compactor: string } } }
+            | undefined;
+          assert.equal(res?.cancel, undefined, `${reason}/retry=${willRetry} must not cancel`);
+          assert.equal(
+            res?.compaction?.firstKeptEntryId,
+            "entry-keep",
+            `${reason}/retry=${willRetry} must use Pi's own cut`,
+          );
+          assert.equal(res?.compaction?.details?.compactor, "pi-vctx", `${reason} must be deterministic`);
+        }
+      }
+      // No preparation at all -> nothing to summarize, fall through to Pi.
       assert.equal(
         harness.emit("session_before_compact", { reason: "manual", willRetry: false }),
-        undefined,
-      );
-      assert.equal(
-        harness.emit("session_before_compact", { reason: "threshold", willRetry: true }),
         undefined,
       );
 
