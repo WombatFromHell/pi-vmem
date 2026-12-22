@@ -1,4 +1,22 @@
 import assert from "node:assert/strict";
+import { formatCodemodeProvenance } from "../src/core/store.ts";
+
+describe("formatCodemodeProvenance", () => {
+  it("describes what a codemode script ran, and stays quiet when there is nothing to say", () => {
+    assert.equal(formatCodemodeProvenance(undefined), undefined);
+    assert.equal(formatCodemodeProvenance({}), undefined);
+    assert.equal(formatCodemodeProvenance({ calls: [] }), undefined);
+    assert.equal(formatCodemodeProvenance({ calls: [{}, { name: "" }] }), undefined);
+    assert.equal(formatCodemodeProvenance({ calls: [{ name: "read" }] }), "via read");
+    assert.equal(
+      formatCodemodeProvenance({ calls: [{ name: "bash" }, { name: "bash" }, { name: "read" }] }),
+      "via bash×2, read",
+    );
+    const many = ["a", "b", "c", "d", "e"].map((name) => ({ name }));
+    assert.equal(formatCodemodeProvenance({ calls: many }), "via a, b, c, d, +1 more");
+  });
+});
+
 import {
   mkdirSync,
   mkdtempSync,

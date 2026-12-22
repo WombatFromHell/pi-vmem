@@ -8,6 +8,7 @@ import { VirtualContextStore } from "../src/core/store.ts";
 import piVctxExtension, {
   formatAutoFlushNotification,
   formatFlushReason,
+  estimateToolTokens,
 } from "../src/index.ts";
 
 type EventHandler = (event: unknown, ctx: ExtensionContext) => unknown;
@@ -35,6 +36,7 @@ interface MockHarnessOptions {
   cost?: { input: number; cacheRead: number; cacheWrite: number };
   branchEntries?: Array<{ type: string; customType?: string; data?: unknown }>;
   projectionMessages?: Array<Record<string, unknown>>;
+  activeTools?: string[];
 }
 
 function createMockHarness(options: MockHarnessOptions) {
@@ -64,6 +66,16 @@ function createMockHarness(options: MockHarnessOptions) {
     },
     registerCommand(name: string, cmd: RegisteredCommand) {
       commands.set(name, cmd);
+    },
+    getAllTools() {
+      return [...tools.values()].map((tool) => ({
+        name: tool.name,
+        description: `description of ${tool.name}`,
+        parameters: { type: "object", properties: { arg: { type: "string" } } },
+      }));
+    },
+    getActiveTools() {
+      return options.activeTools ?? [...tools.keys()];
     },
   } as unknown as ExtensionAPI;
 
@@ -104,6 +116,7 @@ function createMockHarness(options: MockHarnessOptions) {
   piVctxExtension(pi);
 
   return {
+    pi,
     emit(eventName: string, event: unknown) {
       const handler = handlers.get(eventName);
       assert.ok(handler, `expected handler for ${eventName}`);
@@ -362,14 +375,14 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.deepEqual(resB, { cancel: true });
       assert.equal(harness.appendedEntries.length, 1);
 
-      // Case A: already folded and below 0.92 ceiling -> cancels again with ZERO new folds/checkpoints.
+      // Second threshold compaction with nothing left to fold: vctx must NOT cancel on its
+      // own estimate. Cancelling here with zero folds is what used to wedge the session.
       const resA = harness.emit("session_before_compact", {
         reason: "threshold",
         willRetry: false,
       }) as { cancel: boolean } | undefined;
-      assert.deepEqual(resA, { cancel: true });
+      assert.equal(resA, undefined);
       assert.equal(harness.appendedEntries.length, 1);
-
       // Case C: fresh harness with tiny cold batch below minBatch -> falls back to Pi compaction.
       const harnessC = createMockHarness({
         cwd: tempDir,
@@ -388,6 +401,98 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("never cancels compaction on its own estimate: Pi's tokensBefore decides, folding must clear it", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-deadlock-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "compact-deadlock",
+        hasUI: false,
+        contextWindow: 40_000,
+      });
+
+      // Fold a first batch so foldedCount > 0 (the sticky premise Case A used to trust).
+      const first = buildFlushMessages(14, 120);
+      for (const te of first.toolEvents) harness.emit("tool_result", te);
+      harness.setProjectionMessages(first.messages);
+      void harness.runCommand("vctx", "flush");
+      assert.ok(harness.appendedEntries.length > 0, "expected a fold checkpoint");
+
+      // Fresh cold batch: small by vctx's own estimate, but Pi reports the real count.
+      const freshBody = Array.from(
+        { length: 120 },
+        (_, line) => `fresh.ts line ${line + 1}: ${"x".repeat(60)}`,
+      ).join("\n");
+      const freshContent = [{ type: "text", text: freshBody }];
+      // Tail turns push the fresh results out of the protected hot window.
+      const tail = Array.from({ length: 10 }, (_, i) => ({
+        role: "assistant",
+        content: [{ type: "text", text: `turn ${i}: continuing` }],
+      }));
+      harness.setProjectionMessages([
+        { role: "system", content: "Leading system prompt" },
+        { role: "user", content: [{ type: "text", text: "Keep going" }] },
+        { role: "assistant", content: [{ type: "text", text: "Reading" }] },
+        { role: "toolResult", toolCallId: "tc_a1", toolName: "read", content: freshContent, isError: false },
+        { role: "assistant", content: [{ type: "text", text: "Reading" }] },
+        { role: "toolResult", toolCallId: "tc_a2", toolName: "read", content: freshContent, isError: false },
+        ...tail,
+      ]);
+      // Pi is over the line (threshold 40_000) and the cold batch cannot clear it:
+      // 45_000 - 0.8 * reclaim stays above the 36_800 ceiling, so Pi must compact.
+      const cannotClear = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation: { tokensBefore: 45_000 },
+      });
+      assert.notDeepEqual(
+        cannotClear,
+        { cancel: true },
+        "vctx must not cancel a compaction it cannot actually clear",
+      );
+
+      // Same cold batch, but Pi's count is close enough that folding clears the ceiling.
+      assert.deepEqual(
+        harness.emit("session_before_compact", {
+          reason: "threshold",
+          willRetry: false,
+          preparation: { tokensBefore: 38_500 },
+        }),
+        { cancel: true },
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("appends the read_ref guideline only while codemode is active, and counts tool schemas", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-codemode-"));
+    try {
+      const inactive = createMockHarness({ cwd: tempDir, sessionId: "cm-off", hasUI: false });
+      const off = { systemPromptOptions: { promptGuidelines: [] as string[] } };
+      inactive.emit("before_agent_start", off);
+      assert.deepEqual(off.systemPromptOptions.promptGuidelines, []);
+
+      const active = createMockHarness({
+        cwd: tempDir,
+        sessionId: "cm-on",
+        hasUI: false,
+        activeTools: ["codemode", "read"],
+      });
+      const on = { systemPromptOptions: { promptGuidelines: [] as string[] } };
+      active.emit("before_agent_start", on);
+      active.emit("before_agent_start", on); // idempotent
+      assert.equal(on.systemPromptOptions.promptGuidelines.length, 1);
+      assert.match(on.systemPromptOptions.promptGuidelines[0]!, /read_ref/);
+
+      // Tool definitions are billed but were invisible to the gate before.
+      assert.ok(estimateToolTokens(active.pi as never, 4) > 0);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
 
   it("rehydrates safely across session_start/session_tree, ignores foreign checkpoints, and prunes expired sessions", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-ext-rehydrate-"));

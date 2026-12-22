@@ -12,7 +12,7 @@ Cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent` with a s
 
 - **Monotonic batch eviction:** Preserves byte-for-byte prefix invariance between flushes and triggers a single batch flush only when break-even cache math (`R * c * B > (w - c) * S` for hosted APIs) or a fixed-KV high-water mark (for local models) justifies the one-time prefix recompute penalty.
 
-- **Zero-config model adaptation:** Automatically derives effective context budget (`model.contextWindow - compaction.reserveTokens`), cache pricing (`c` and `w` from `model.cost`), adaptive batch size (`35%` of effective window, `[4k, 20k]`), token-bounded hot window (`max 8 turns` / `30%` of window, narrowing to `15%` with `min 2 turns` on forced ceiling/local flushes), and empirical `charsPerToken` density from live provider usage.
+- **Zero-config model adaptation:** Automatically derives effective context budget (`model.contextWindow - compaction.reserveTokens`), cache pricing (`c` and `w` from `model.cost`), adaptive batch size (`35%` of effective window, `[4k, 20k]`), token-bounded hot window (`max 8 turns` / `30%` of window, narrowing to `15%` with `min 2 turns` on forced ceiling/local flushes), tool-definition tokens (registered tool schemas and descriptions, which the provider bills but the system prompt does not carry), and empirical `charsPerToken` density from live provider usage.
 
 - **Lossless on-demand paging & fault pinning:** Eligible cold tool outputs are written lazily at fold time (post-redaction, never errors or hot/pinned payloads) with atomic `O_EXCL` `0o600` files inside `0o700` symlink-checked `.pi/vctx/<sessionId>/refs/` directories. Calling `read_ref(id)` (bounded per call with line pagination) or re-reading a paged-out file returns content at the conversation tail without mutating historical turns, and pins that `artifactKey` so active working sets never thrash.
 
@@ -79,7 +79,7 @@ bench/
 
 In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstudio`, `basalt`, `localhost`, `127.0.0.1`, and zero-cost LAN/Tailscale endpoints such as `192.168.x.x`, `10.x.x.x`, `100.64.0.0/10`, `*.ts.net`) use the local fixed-KV high-water gate; hosted APIs (including paid corporate gateways on private IPs) use the break-even cache gate.
 
-> **Extension load order (`session_before_compact`):** Pi short-circuits remaining `session_before_compact` handlers when an extension returns `{ cancel: true }`. If you also use pre-compaction side-effect extensions (such as `memory-flush`), load `pi-vctx` **before** them so cancelled compactions do not trigger redundant handoffs, or set `VCTX_INTERCEPT_COMPACT=0` to let the other extension control compaction.
+> **Compaction is Pi's decision, folding is ours.** pi-vctx cancels a threshold compaction only when Pi's own measured count (`preparation.tokensBefore`) minus a discounted estimate of reclaimable tokens lands under the ceiling. It never cancels on its own `chars/token` estimate alone, and manual `/compact` and overflow retries always pass through. Because `{ cancel: true }` also short-circuits later `session_before_compact` handlers, pre-compaction side-effect extensions (such as `memory-flush`) should still load **after** `pi-vctx`, or set `VCTX_INTERCEPT_COMPACT=0` to hand compaction entirely to them.
 
 ---
 

@@ -197,6 +197,7 @@ function buildRuntimeInfo(
     baseUrl: model?.baseUrl,
     modelId: model?.id,
     systemPromptTokens: estimateTextTokens(ctx.getSystemPrompt(), charsPerToken),
+    toolTokens: estimateToolTokens(pi, charsPerToken),
     cachePriceRatio: pricing.cachePriceRatio,
     cacheWriteMultiplier: pricing.cacheWriteMultiplier,
     minBatchTokens: hasExplicitMinBatch
@@ -207,12 +208,31 @@ function buildRuntimeInfo(
   };
 }
 
+/**
+ * Tool-definition tokens: schemas and descriptions are billed by the provider but live
+ * outside the system prompt, so a gate that ignores them under-counts the prompt by every
+ * plugin that registers tools. Best-effort by design.
+ */
+export function estimateToolTokens(pi: ExtensionAPI, charsPerToken: number): number {
+  const tools = pi.getAllTools?.() ?? [];
+  let chars = 0;
+  for (const tool of tools) {
+    chars += (tool.name?.length ?? 0) + (tool.description?.length ?? 0);
+    if (tool.parameters) chars += JSON.stringify(tool.parameters).length;
+    const guidelines = (tool as { promptGuidelines?: unknown }).promptGuidelines;
+    if (Array.isArray(guidelines)) chars += JSON.stringify(guidelines).length;
+  }
+  return Math.ceil(chars / charsPerToken);
+}
+
 function computeProjectedEquivChars(
   messages: readonly VctxMessageLike[],
   systemPrompt: string,
+  toolTokens: number,
 ): number {
   const nonSystem = messages.filter((msg) => msg.role !== "system");
-  const baseTokens = estimateMessagesTokens(nonSystem, 4) + estimateTextTokens(systemPrompt, 4);
+  const baseTokens =
+    estimateMessagesTokens(nonSystem, 4) + estimateTextTokens(systemPrompt, 4) + toolTokens;
   return baseTokens * 4;
 }
 
@@ -342,20 +362,33 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     }
   });
 
+  // Paged-out content is reachable from inside a codemode script, and a model that does not
+  // know that will re-run the tool instead. Declared only while codemode is active, so the
+  // guideline costs nothing for the rest of the population.
+  pi.on("before_agent_start", (event) => {
+    const codemodeActive = (pi.getActiveTools?.() ?? []).some(
+      (name) => name.toLowerCase() === "codemode",
+    );
+    if (!codemodeActive) return;
+    const guideline =
+      'Tool outputs pi-vctx paged out stay recoverable inside a codemode script via `await tools.read_ref({ id: "obs_XXX" })`; return a short summary and let pi-vctx page the rest.';
+    if (!event.systemPromptOptions.promptGuidelines.includes(guideline)) {
+      event.systemPromptOptions.promptGuidelines.push(guideline);
+    }
+  });
   // Use context_with_system so Pi preserves mid-conversation system messages verbatim
   // even on turns after folding modifies historical toolResult objects.
   pi.on("context_with_system", (event, ctx) => {
     const active = ensureEngine(ctx);
-    const projected = active.projectMessages(
-      event.messages,
-      buildRuntimeInfo(pi, ctx, observedCharsPerToken),
-    );
+    const runtimeInfo = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
+    const projected = active.projectMessages(event.messages, runtimeInfo);
 
     // Calibrate charsPerToken from the exact message+system estimator used by the gate,
     // never from JSON-serialized provider wire payloads.
     lastProjectedEquivChars = computeProjectedEquivChars(
       projected.messages,
       ctx.getSystemPrompt(),
+      runtimeInfo.toolTokens ?? 0,
     );
 
     if (projected.didFlush && projected.checkpoint) {
@@ -433,24 +466,21 @@ export default function piVctxExtension(pi: ExtensionAPI): void {
     const active = ensureEngine(ctx);
     const runtimeInfo = buildRuntimeInfo(pi, ctx, observedCharsPerToken);
     const messages = ctx.sessionManager.buildSessionProjection().messages;
-    const estimate = active.canEmergencyFold(messages, runtimeInfo);
+    // Pi's measured pre-compaction count is the only authority for "are we over the line";
+    // vctx's chars/4 estimate only says how much folding could reclaim. Cancelling on the
+    // estimate alone is what wedged the session: every turn cancelled, nothing ever shrank.
+    const estimate = active.canEmergencyFold(
+      messages,
+      runtimeInfo,
+      event.preparation?.tokensBefore,
+    );
 
-    // Case A: Existing foldedMap already keeps projected context safely below the ceiling.
-    // Cancel Pi's redundant compaction with ZERO new folds (100% prefix cache preservation).
-    if (
-      active.getStats().foldedCount > 0 &&
-      estimate.projectedTokensBefore < runtimeInfo.contextWindow * 0.92
-    ) {
-      return { cancel: true };
-    }
-
-    // Case C: Not enough eligible cold tokens for a meaningful batch -> fall back to Pi compaction
-    // instead of thrashing 1 file per turn.
+    // Nothing eligible, or folding cannot clear Pi's count -> let Pi compact.
     if (!estimate.canFold) {
       return undefined;
     }
 
-    // Case B: One atomic batch fold frees real headroom below the ceiling.
+    // One atomic batch fold frees real headroom below Pi's count.
     const folded = active.forceBatchFold(messages, runtimeInfo);
     if (!folded.didFlush || !folded.checkpoint) {
       return undefined;

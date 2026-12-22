@@ -363,10 +363,33 @@ export function formatPagedOutHandle(
   summaryTarget: string,
   lines: number,
   bytes: number,
+  provenance?: string,
 ): string {
   const lineUnit = lines === 1 ? "line" : "lines";
   const target = summaryTarget.trim() || UNKNOWN_SENTINEL;
-  return `[Paged out #${refId} | ${toolName} ${target} | ${lines} ${lineUnit}, ${formatByteSize(bytes)} | Call read_ref("${refId}") if needed]`;
+  const via = provenance ? ` | ${provenance}` : "";
+  return `[Paged out #${refId} | ${toolName} ${target} | ${lines} ${lineUnit}, ${formatByteSize(bytes)}${via} | Call read_ref("${refId}") if needed]`;
+}
+
+/**
+ * What a codemode script actually ran, so a folded handle stays self-describing once the
+ * script body is gone: the bare tool name would read as an opaque "codemode" result.
+ */
+export function formatCodemodeProvenance(nestedCalls: unknown): string | undefined {
+  const calls = (nestedCalls as { calls?: Array<{ name?: string }> } | undefined)?.calls;
+  if (!Array.isArray(calls)) return undefined;
+  const counts = new Map<string, number>();
+  for (const call of calls) {
+    const name = call?.name;
+    if (typeof name === "string" && name.length > 0) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  if (counts.size === 0) return undefined;
+  const entries = [...counts.entries()];
+  const parts = entries.slice(0, 4).map(([name, count]) => (count > 1 ? `${name}×${count}` : name));
+  if (entries.length > 4) parts.push(`+${entries.length - 4} more`);
+  return `via ${parts.join(", ")}`;
 }
 
 export interface StoredRefWriteResult {

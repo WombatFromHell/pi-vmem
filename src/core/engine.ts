@@ -9,6 +9,7 @@ import {
   countLines,
   extractArtifactInfo,
   formatByteSize,
+  formatCodemodeProvenance,
   formatPagedOutHandle,
   formatRefId,
   VirtualContextStore,
@@ -32,6 +33,11 @@ import type {
   VctxTextBlock,
   VctxToolResultLike,
 } from "./types.ts";
+
+// Discount on reclaimable tokens when judging whether a fold clears the ceiling: the
+// chars/4 estimate is optimistic, so a fold only cancels Pi compaction when it clears
+// with slack. See canEmergencyFold.
+const EMERGENCY_RECLAIM_DISCOUNT = 0.8;
 
 const SHELL_ERROR_PATTERN = /\b(?:command exited with code|exit code:)\s+[1-9]\d*\b/i;
 const SHELL_TOOLS = new Set(["bash", "powershell", "exec", "shell"]);
@@ -151,6 +157,7 @@ interface ColdCandidate {
   toolName: string;
   artifactKey: string;
   summaryTarget: string;
+  provenance?: string;
   rawText: string;
   rawTokens: number;
   savingsTokens: number;
@@ -437,9 +444,15 @@ export class VirtualContextEngine {
     };
   }
 
+  /**
+   * `piTokensBefore` is the count Pi itself measured (CompactionPreparation.tokensBefore).
+   * vctx never judges "am I over the line" on its own chars/4 estimate: mixing the two
+   * scales is what let it cancel compactions it could not clear.
+   */
   canEmergencyFold<TMessage extends VctxMessageLike>(
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
+    piTokensBefore?: number,
   ): EmergencyFoldEstimate {
     const { candidates, totalTokens } = this.analyzeColdCandidates(messages, runtimeInfo);
     let reclaimableTokens = 0;
@@ -449,9 +462,15 @@ export class VirtualContextEngine {
     const projectedTokensAfter = Math.max(0, totalTokens - reclaimableTokens);
     const minBatch = runtimeInfo.minBatchTokens ?? this.config.minBatchTokens;
     const ceiling = runtimeInfo.contextWindow > 0 ? runtimeInfo.contextWindow * 0.92 : Infinity;
-    const meaningfulBatch = reclaimableTokens >= minBatch || totalTokens >= runtimeInfo.contextWindow * 0.95;
+    // Pi's measured count decides "are we over the line"; vctx's chars/4 estimate only says
+    // how much folding could reclaim, and reclaim is discounted so estimator optimism cannot
+    // cancel a compaction Pi already decided was necessary.
+    const before = typeof piTokensBefore === "number" && piTokensBefore > 0 ? piTokensBefore : totalTokens;
+    const clearsCeiling = before - EMERGENCY_RECLAIM_DISCOUNT * reclaimableTokens < ceiling;
+    // Anti-thrash floor: never fold a token-light batch that leaves the ceiling untouched.
+    const meaningfulBatch = reclaimableTokens >= minBatch || before >= runtimeInfo.contextWindow * 0.95;
     return {
-      canFold: candidates.length > 0 && reclaimableTokens > 0 && meaningfulBatch && projectedTokensAfter < ceiling,
+      canFold: candidates.length > 0 && reclaimableTokens > 0 && meaningfulBatch && clearsCeiling,
       candidateCount: candidates.length,
       reclaimableTokens,
       projectedTokensBefore: totalTokens,
@@ -630,6 +649,7 @@ export class VirtualContextEngine {
       candidate.summaryTarget,
       written.lines,
       written.bytes,
+      candidate.provenance,
     );
     const timestamp = new Date().toISOString();
     const record: RefRecord = {
@@ -708,7 +728,10 @@ export class VirtualContextEngine {
   } {
     const charsPerToken = runtimeInfo.charsPerToken ?? 4;
     const projectedTokensPerMessage = new Array<number>(messages.length);
-    let totalTokens = runtimeInfo.systemPromptTokens ?? 0;
+    // Tool schemas are billed but live outside the system prompt; counting them keeps the
+    // gate honest as plugins are added (see RuntimeContextInfo.toolTokens).
+    let totalTokens =
+      (runtimeInfo.systemPromptTokens ?? 0) + (runtimeInfo.toolTokens ?? 0);
 
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]!;
@@ -794,11 +817,13 @@ export class VirtualContextEngine {
         continue;
       }
 
-      const estimatedTokens = estimateTextTokens(text);
+      const estimatedTokens = estimateTextTokens(text, charsPerToken);
       if (estimatedTokens < this.config.minFoldableTokens) {
         continue;
       }
 
+      // A codemode result's tool name says nothing about what the script ran.
+      const provenance = formatCodemodeProvenance(msg.nestedCalls);
       const previewHandle =
         existingRef?.handle ??
         formatPagedOutHandle(
@@ -807,6 +832,7 @@ export class VirtualContextEngine {
           summaryTarget,
           countLines(text),
           Buffer.byteLength(text, "utf8"),
+          provenance,
         );
       const rawTokens = projectedTokensPerMessage[i] ?? 0;
       const handleTokens = estimateTextTokens(previewHandle, charsPerToken) + 4;
@@ -821,6 +847,7 @@ export class VirtualContextEngine {
         toolName,
         artifactKey,
         summaryTarget,
+        provenance,
         rawText: text,
         rawTokens,
         savingsTokens,

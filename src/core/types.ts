@@ -24,6 +24,8 @@ export interface VctxMessageLike {
   readonly toolCallId?: string;
   readonly toolName?: string;
   readonly isError?: boolean;
+  /** Nested calls a codemode script made; used only to describe a folded handle. */
+  readonly nestedCalls?: { calls?: Array<{ name?: string }> };
 }
 
 export interface VctxToolResultLike extends VctxMessageLike {
@@ -112,6 +114,8 @@ export interface RuntimeContextInfo {
   baseUrl?: string;
   modelId?: string;
   systemPromptTokens?: number;
+  /** Tool-definition tokens (schemas + descriptions): billed by the provider, absent from the system prompt. */
+  toolTokens?: number;
   /** Optional runtime cache-read / input price ratio (e.g. model.cost.cacheRead / model.cost.input). */
   cachePriceRatio?: number;
   /** Optional runtime cache-write / input multiplier (e.g. 1.25 on Anthropic; defaults to 1.0). */

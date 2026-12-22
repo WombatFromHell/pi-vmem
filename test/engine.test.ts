@@ -509,6 +509,66 @@ describe("VirtualContextEngine", () => {
     }
   });
 
+
+  it("counts tool-definition tokens and Pi's measured count, never the chars/4 estimate alone", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-tooltokens-"));
+    try {
+      const engine = new VirtualContextEngine({
+        sessionId: "tool-tokens",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 500,
+      });
+
+      const messages: TestMessage[] = [
+        makeUser("Check", 1),
+        makeAssistant("Reading big.ts", 10),
+        makeToolResult("tc_big", "read", generateFileLines("big", 400, 80), 11),
+        makeAssistant("Hot turn", 20),
+      ];
+      engine.recordAndWrapToolResult({
+        toolCallId: "tc_big",
+        toolName: "read",
+        input: { path: "src/big.ts" },
+        content: [{ type: "text", text: generateFileLines("big", 400, 80) }],
+        isError: false,
+      });
+
+      // Tool schemas are billed but invisible to the message estimator: with them counted the
+      // ceiling is unreachable, so folding must not be offered as a substitute for compaction.
+      const withTools = engine.canEmergencyFold(messages, {
+        contextWindow: 40_000,
+        minBatchTokens: 500,
+        toolTokens: 40_000,
+      });
+      assert.ok(withTools.reclaimableTokens > 0, "expected a foldable cold batch");
+      assert.equal(
+        withTools.canFold,
+        false,
+        "tool tokens must count toward the ceiling, not be invisible to the gate",
+      );
+
+      // Same batch, small tool footprint: the ceiling is reachable again.
+      const withoutTools = engine.canEmergencyFold(messages, {
+        contextWindow: 40_000,
+        minBatchTokens: 500,
+        toolTokens: 500,
+      });
+      assert.equal(withoutTools.canFold, true);
+
+      // Pi's measured count decides: a small estimate cannot cancel a compaction Pi says is
+      // necessary when the reclaim cannot clear it.
+      assert.equal(
+        engine
+          .canEmergencyFold(messages, { contextWindow: 40_000, minBatchTokens: 500 }, 64_000)
+          .canFold,
+        false,
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("bounds hot window by token budget on tight windows so large payloads do not starve folding", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vctx-hotcap-"));
     try {
