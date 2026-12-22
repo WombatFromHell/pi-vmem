@@ -1087,3 +1087,131 @@ describe("decision journal", () => {
     );
   });
 });
+
+describe("compaction stall sequence: one warning per episode, never a wedge", () => {
+  const WINDOW = 40_000;
+  // Over the line: 45_000 > 40_000 * 0.92 (src/core/engine.ts:494), and with nothing cold to fold
+  // no reclaim can clear it, so every attempt must pass through to our deterministic summary.
+  const STALLED = 45_000;
+  // Under the ceiling once a cold batch is foldable: 38_500 - 0.8 * reclaim < 36_800.
+  const CLEARS = 38_500;
+
+  const stalledPrep = (tokensBefore: number) => ({
+    firstKeptEntryId: "entry-keep",
+    messagesToSummarize: [{ role: "user", content: "stalled compaction target" }],
+    turnPrefixMessages: [],
+    isSplitTurn: false,
+    tokensBefore,
+    fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+    settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+  });
+
+  const stallWarnings = (h: { notifications: Array<{ message: string }> }) =>
+    h.notifications.filter((n) => /without shrinking/.test(n.message));
+
+  it("repeated stalled attempts never cancel, warn once, and reset after a real fold", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-stall-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "stall-sequence",
+        hasUI: true,
+        contextWindow: WINDOW,
+      });
+      // No tool results at all: nothing cold, so canFold is false (src/core/engine.ts:500).
+      const hotOnly = [
+        { role: "system", content: "Leading system prompt" },
+        { role: "user", content: "keep this small" },
+        { role: "assistant", content: [{ type: "text", text: "ok" }] },
+      ];
+      harness.setProjectionMessages(hotOnly);
+
+      const emitStalled = () =>
+        harness.emit("session_before_compact", {
+          reason: "threshold",
+          willRetry: false,
+          preparation: stalledPrep(STALLED),
+        }) as { cancel?: boolean; compaction?: { summary?: string; details?: { compactor?: string } } };
+
+      // B1a/B1b: five attempts at the same count, none may cancel, all get our summary.
+      const results = Array.from({ length: 5 }, emitStalled);
+      for (const result of results) {
+        assert.equal(result?.cancel, undefined, "a stalled pass-through must never cancel");
+        assert.ok((result?.compaction?.summary ?? "").length > 0, "deterministic summary expected");
+        assert.equal(result?.compaction?.details?.compactor, "pi-vmem");
+      }
+
+      // B1c: one episode, one warning — firing on the second attempt, not on every attempt.
+      assert.equal(stallWarnings(harness).length, 1, "warn once per stall episode");
+      assert.match(stallWarnings(harness)[0]!.message, /ran 2 times/);
+
+      // B2: a foldable cold batch cancels exactly once and re-arms the guard.
+      const freshBody = Array.from(
+        { length: 120 },
+        (_, line) => `fresh.ts line ${line + 1}: ${"x".repeat(60)}`,
+      ).join("\n");
+      const tail = Array.from({ length: 10 }, (_, i) => ({
+        role: "assistant",
+        content: [{ type: "text", text: `turn ${i}: continuing` }],
+      }));
+      harness.setProjectionMessages([
+        { role: "system", content: "Leading system prompt" },
+        { role: "user", content: [{ type: "text", text: "Keep going" }] },
+        { role: "assistant", content: [{ type: "text", text: "Reading" }] },
+        {
+          role: "toolResult",
+          toolCallId: "tc_stall_1",
+          toolName: "read",
+          content: [{ type: "text", text: freshBody }],
+          isError: false,
+        },
+        ...tail,
+      ]);
+      const cancel = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation: stalledPrep(CLEARS),
+      });
+      assert.deepEqual(cancel, { cancel: true }, "a fold that clears the ceiling cancels once");
+
+      // Back to nothing foldable: the counter reset, so the next episode warns from scratch.
+      harness.setProjectionMessages(hotOnly);
+      emitStalled();
+      emitStalled();
+      assert.equal(stallWarnings(harness).length, 2, "the fold re-armed the stall guard");
+      assert.match(stallWarnings(harness)[1]!.message, /ran 2 times/);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("produces a byte-identical summary for identical inputs", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-stall-det-"));
+    try {
+      const run = (sessionId: string) => {
+        const harness = createMockHarness({
+          cwd: tempDir,
+          sessionId,
+          hasUI: false,
+          contextWindow: WINDOW,
+        });
+        harness.setProjectionMessages([
+          { role: "system", content: "Leading system prompt" },
+          { role: "user", content: "determinism probe" },
+        ]);
+        return harness.emit("session_before_compact", {
+          reason: "threshold",
+          willRetry: false,
+          preparation: stalledPrep(STALLED),
+        });
+      };
+      assert.equal(
+        JSON.stringify(run("stall-det-a")),
+        JSON.stringify(run("stall-det-b")),
+        "the same input must summarise to the same bytes",
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
