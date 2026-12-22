@@ -10,6 +10,7 @@ import piVctxExtension, {
   formatFlushReason,
   estimateToolTokens,
 } from "../src/index.ts";
+import { estimateMessagesTokens, estimateTextTokens } from "../src/core/gate.ts";
 
 type EventHandler = (event: unknown, ctx: ExtensionContext) => unknown;
 type RegisteredTool = {
@@ -635,6 +636,127 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       assert.doesNotThrow(() => {
         harness2.emit("before_provider_request", { payload: { messages: [] } });
       });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("local-model prompt-boundary budget (radiance truncation flow)", () => {
+  // Observed in ~/.pi/agent/sessions/--var-mnt-data0-temp-radiance--: requests left the
+  // boundary at 124,758-127,938 of a 131,072 window, came back stopReason "length" with
+  // output 1, and only then did compaction run.
+  const WINDOW = 131_072;
+  const RESERVE = 16_384; // Pi's default compaction.reserveTokens
+  const SYSTEM = "You are a coding assistant.";
+  const LIMIT = WINDOW - RESERVE;
+
+  function bigToolTurn(turn: number, lines: number) {
+    const body = Array.from(
+      { length: lines },
+      (_, i) => `turn_${turn} line ${i}: ${"y".repeat(60)}`,
+    ).join("\n");
+    const content = [{ type: "text", text: body }];
+    return {
+      assistant: { role: "assistant", content: [{ type: "text", text: `Reading turn ${turn}` }] },
+      toolResult: {
+        role: "toolResult",
+        toolCallId: `tc_${turn}`,
+        toolName: "read",
+        content,
+        isError: false,
+      },
+    };
+  }
+
+  function outgoingTokens(
+    harness: ReturnType<typeof createMockHarness>,
+    messages: Array<Record<string, unknown>>,
+  ) {
+    return (
+      estimateTextTokens(SYSTEM, 4) +
+      estimateToolTokens(harness.pi as never, 4) +
+      estimateMessagesTokens(messages as never, 4)
+    );
+  }
+
+  it("keeps every prompt-boundary request under window - reserve on a local provider", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-boundary-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "boundary-budget",
+        hasUI: false,
+        provider: "llama-swap",
+        contextWindow: WINDOW,
+      });
+      let messages: Array<Record<string, unknown>> = [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: [{ type: "text", text: "Inspect the codebase" }] },
+      ];
+      const over: Array<{ turn: number; tokens: number }> = [];
+
+      for (let turn = 1; turn <= 60; turn++) {
+        const { assistant, toolResult } = bigToolTurn(turn, 100);
+        messages = [...messages, assistant, toolResult];
+        harness.setProjectionMessages(messages);
+        const result = harness.emit("context_with_system", {
+          type: "context_with_system",
+          messages,
+        }) as { messages?: Array<Record<string, unknown>> } | undefined;
+        const tokens = outgoingTokens(harness, result?.messages ?? messages);
+        if (tokens > LIMIT) over.push({ turn, tokens });
+      }
+
+      assert.deepEqual(over, [], `prompt-boundary requests over ${LIMIT}: ${JSON.stringify(over)}`);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("steers compaction when the hot window alone exhausts the budget", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vctx-hotwall-"));
+    try {
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "hot-wall",
+        hasUI: false,
+        provider: "llama-swap",
+        contextWindow: WINDOW,
+      });
+      // Two enormous recent tool results: minHotWindowTurns=2 keeps them unfoldable, so no
+      // amount of folding gets the projection back under Pi's threshold.
+      const cold = buildFlushMessages(3, 100).messages; // ~5.7k, below minBatchTokens
+      const hotA = bigToolTurn(901, 3000);
+      const hotB = bigToolTurn(902, 3000);
+      const messages: Array<Record<string, unknown>> = [
+        { role: "system", content: SYSTEM },
+        ...cold,
+        hotA.assistant,
+        hotA.toolResult,
+        hotB.assistant,
+        hotB.toolResult,
+      ];
+      harness.setProjectionMessages(messages);
+      const tokensBefore = outgoingTokens(harness, messages);
+
+      // Scenario must be realistic: over Pi's threshold line but still inside the window.
+      assert.ok(tokensBefore > LIMIT, `scenario must exceed ${LIMIT}, got ${tokensBefore}`);
+      assert.ok(tokensBefore < WINDOW, `scenario must stay inside the window, got ${tokensBefore}`);
+
+      // Folding cannot clear Pi's line here, so vctx must pass the event through: with
+      // pi-vcc's overrideDefaultCompaction the deterministic compactor then runs at zero LLM cost.
+      const decision = harness.emit("session_before_compact", {
+        reason: "threshold",
+        willRetry: false,
+        preparation: { tokensBefore },
+      }) as { cancel?: boolean } | undefined;
+
+      assert.equal(
+        decision,
+        undefined,
+        `vctx must not cancel a compaction it cannot clear, got ${JSON.stringify(decision)}`,
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
