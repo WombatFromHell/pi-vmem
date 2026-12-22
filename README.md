@@ -1,8 +1,6 @@
 # pi-vmem
 
-[![npm version](https://img.shields.io/npm/v/pi-vmem?style=flat-square&logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/pi-vmem) [![Pi Catalog](https://img.shields.io/badge/Pi-Catalog-2563EB?style=flat-square)](https://pi.dev/packages/pi-vmem)
-
-![pi-vmem: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](https://raw.githubusercontent.com/nethangabrielb/pi-vmem/main/pi-vmem.png)
+![pi-vmem: Virtual memory for AI agents. Peak warm cache hit rate of 99.1% across six session replays.](https://raw.githubusercontent.com/WombatFromHell/pi-vmem/main/pi-vmem.png)
 
 A cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent`. The core
 (`src/core/`) is Pi-agnostic TypeScript; `src/index.ts` is a thin adapter over Pi's extension API.
@@ -40,12 +38,13 @@ Architecture, algorithms and the invariants that hold the design together live i
 ## Install
 
 ```bash
-mkdir -p ~/.pi/agent/extensions
-ln -sfn /path/to/pi-vmem ~/.pi/agent/extensions/pi-vmem
+pi install git:github.com/WombatFromHell/pi-vmem
 ```
 
-Or ad hoc: `pi -e /path/to/pi-vmem/src/index.ts`. Keep `.pi/` in `.gitignore` so session refs stay
-untracked.
+Restart Pi to load it. Keep `.pi/` in `.gitignore` so session refs stay untracked.
+
+Hacking on pi-vmem instead? `pnpm run install` symlinks this checkout into
+`~/.pi/agent/extensions/pi-vmem`, so Pi runs your working copy: restart Pi after each pull.
 
 Zero configuration works. Optional overrides, in descending precedence: **env > config file >
 defaults**. The file is `~/.pi/agent/pi-vmem-config.json` (`VCTX_CONFIG_PATH` to move it); unknown
@@ -106,6 +105,7 @@ See [bench/BENCHMARK.md](bench/BENCHMARK.md) for the verified scorecards.
 
 ```bash
 pnpm install          # Node >= 22.19, pnpm 12 (pinned by packageManager)
+pnpm run install      # symlink this checkout into ~/.pi/agent/extensions/pi-vmem
 pnpm run lint         # mermaid syntax + prettier check + strict tsc
 pnpm run format       # prettier --write over all markdown
 pnpm test             # node --test test/*.test.ts

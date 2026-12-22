@@ -26,14 +26,18 @@
       "./src/index.ts"
     ]
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WombatFromHell/pi-vmem.git"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "build": "tsc",
     "lint": "node scripts/check-mermaid.mjs && prettier --check \"**/*.md\" && tsc --noEmit",
     "format": "prettier --write \"**/*.md\"",
-    "prepublishOnly": "pnpm run lint && pnpm test && pnpm run build",
     "dev": "tsc --watch --noEmit",
+    "install": "mkdir -p \"$HOME/.pi/agent/extensions\" && ln -sfn \"$PWD\" \"$HOME/.pi/agent/extensions/pi-vmem\" && echo \"linked -> $HOME/.pi/agent/extensions/pi-vmem\"",
     "bench:tier1": "node bench/tier1-replay.ts",
     "bench:tier2": "node bench/tier2-live-ab.ts"
   },
