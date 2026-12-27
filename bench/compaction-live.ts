@@ -72,7 +72,10 @@ async function runCompact(file: string): Promise<{ ok: boolean; error?: string }
   });
 
   const done = new Promise<{ ok: boolean; error?: string }>((resolve) => {
-    const timer = setTimeout(() => resolve({ ok: false, error: "timed out waiting for the compact response" }), TIMEOUT_MS);
+    const timer = setTimeout(
+      () => resolve({ ok: false, error: "timed out waiting for the compact response" }),
+      TIMEOUT_MS,
+    );
     child.on("exit", () => {
       clearTimeout(timer);
       resolve({ ok: false, error: "pi exited before answering" });
@@ -88,7 +91,10 @@ async function runCompact(file: string): Promise<{ ok: boolean; error?: string }
         }
         if (event.type === "response" && event.command === "compact") {
           clearTimeout(timer);
-          resolve({ ok: event.success === true, error: event.error ? JSON.stringify(event.error) : undefined });
+          resolve({
+            ok: event.success === true,
+            error: event.error ? JSON.stringify(event.error) : undefined,
+          });
         }
         // Readiness gate: only ask to compact once the RPC loop answers, so a slow start cannot
         // race ahead of the session restore and report an empty branch.
@@ -153,7 +159,9 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    console.log(`PASS: compacted live via RPC, compactor=pi-vmem, no model call (${MODEL}, ${TURNS} turns, ${pi})`);
+    console.log(
+      `PASS: compacted live via RPC, compactor=pi-vmem, no model call (${MODEL}, ${TURNS} turns, ${pi})`,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

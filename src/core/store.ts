@@ -78,7 +78,10 @@ function assertNotSymlinkParentIfPiDir(baseDir: string): void {
  * Ensures `baseDir` and each relative child segment exist as non-symlink directories
  * with 0o700 permissions and resolve strictly inside `realpath(baseDir)`.
  */
-export function ensureSafeDirectoryChain(baseDir: string, relativeSegments: readonly string[]): string {
+export function ensureSafeDirectoryChain(
+  baseDir: string,
+  relativeSegments: readonly string[],
+): string {
   assertNotSymlinkParentIfPiDir(baseDir);
   try {
     assertNotSymlinkDir(baseDir);
@@ -119,7 +122,10 @@ export function ensureSafeDirectoryChain(baseDir: string, relativeSegments: read
  * Verifies an existing directory chain without creating missing directories.
  * Returns false if any segment does not exist; throws if any segment is a symlink or escapes `baseDir`.
  */
-function verifyExistingDirectoryChain(baseDir: string, relativeSegments: readonly string[]): boolean {
+function verifyExistingDirectoryChain(
+  baseDir: string,
+  relativeSegments: readonly string[],
+): boolean {
   assertNotSymlinkParentIfPiDir(baseDir);
   try {
     assertNotSymlinkDir(baseDir);
@@ -156,11 +162,7 @@ function verifyExistingDirectoryChain(baseDir: string, relativeSegments: readonl
  * Appends a single UTF-8 line to `filePath` without following symlinks on the target file
  * or its parent directory, enforcing 0o700 directory and 0o600 file modes.
  */
-export function appendLineSafeNoFollow(
-  filePath: string,
-  line: string,
-  safeRoot?: string,
-): void {
+export function appendLineSafeNoFollow(filePath: string, line: string, safeRoot?: string): void {
   const dirPath = path.dirname(filePath);
   if (safeRoot) {
     const rel = path.relative(safeRoot, dirPath);
@@ -184,8 +186,7 @@ export function appendLineSafeNoFollow(
     }
   }
 
-  const flags =
-    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | O_NOFOLLOW_FLAG;
+  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | O_NOFOLLOW_FLAG;
   const fd = openSync(filePath, flags, FILE_MODE);
   try {
     const fdStat = fstatSync(fd);
@@ -292,7 +293,10 @@ function shortHash(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex").slice(0, 12);
 }
 
-function pickStringField(input: Record<string, unknown>, keys: readonly string[]): string | undefined {
+function pickStringField(
+  input: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
   for (const key of keys) {
     const value = input[key];
     if (typeof value === "string" && value.trim().length > 0) {
@@ -315,7 +319,10 @@ export interface ArtifactInfo {
   summaryTarget: string;
 }
 
-export function extractArtifactInfo(toolName: string, input: Record<string, unknown>): ArtifactInfo {
+export function extractArtifactInfo(
+  toolName: string,
+  input: Record<string, unknown>,
+): ArtifactInfo {
   const normalizedTool = toolName.trim().toLowerCase();
 
   if (FILE_ORIENTED_TOOLS.has(normalizedTool)) {
@@ -724,7 +731,8 @@ export function sliceTextLines(
 
   const allLines = rawText.split("\n");
   const totalLines = allLines.length;
-  const clampedStart = startLine !== undefined ? Math.max(1, Math.min(Math.floor(startLine), totalLines)) : 1;
+  const clampedStart =
+    startLine !== undefined ? Math.max(1, Math.min(Math.floor(startLine), totalLines)) : 1;
   const clampedEnd =
     endLine !== undefined
       ? Math.max(clampedStart, Math.min(Math.floor(endLine), totalLines))

@@ -26,7 +26,9 @@ const TEST_TOOLS = new Set(["test", "vitest", "jest"]);
 
 const argsOf = (block: Record<string, unknown>): Record<string, unknown> => {
   const args = block.arguments ?? block.input;
-  return args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+  return args && typeof args === "object" && !Array.isArray(args)
+    ? (args as Record<string, unknown>)
+    : {};
 };
 
 const textOfContent = (content: unknown): string => {

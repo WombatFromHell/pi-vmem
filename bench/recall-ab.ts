@@ -73,10 +73,7 @@ export interface LegacyExpandResult {
 /** Create a temporary directory on the workspace volume with more free space. */
 export function makeRecallTempDir(prefix: string): string {
   const workspace = path.basename(process.cwd());
-  const roots = [
-    `/var/mnt/data0/temp/${workspace}`,
-    `/var/mnt/data1/temp/${workspace}`,
-  ];
+  const roots = [`/var/mnt/data0/temp/${workspace}`, `/var/mnt/data1/temp/${workspace}`];
   let selected = roots[0]!;
   let mostFree = -1;
   for (const root of roots) {
@@ -102,11 +99,7 @@ export function writeRecallFixture(
   return file;
 }
 
-export function messageLine(
-  id: string,
-  parentId: string | null,
-  text: string,
-): string {
+export function messageLine(id: string, parentId: string | null, text: string): string {
   return JSON.stringify({
     type: "message",
     id,
@@ -122,10 +115,7 @@ const legacyCache = new Map<
   { mtimeMs: number; size: number; skipKey: string; rows: LegacyRow[] }
 >();
 
-function loadLegacyRows(
-  sessionFile: string,
-  leafId?: string | null,
-): LegacyRow[] | null {
+function loadLegacyRows(sessionFile: string, leafId?: string | null): LegacyRow[] | null {
   let stat;
   try {
     stat = statSync(sessionFile);
@@ -136,8 +126,7 @@ function loadLegacyRows(
 
   // shortcut: leafId is deliberately omitted to reproduce the legacy stale-branch cache bug.
   const cached = legacyCache.get(sessionFile);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size)
-    return cached.rows;
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.rows;
 
   let text: string;
   try {
@@ -160,14 +149,9 @@ function loadLegacyRows(
     lastLeafId = entry.id;
   }
   const selectedLeafId =
-    leafId === undefined
-      ? lastLeafId
-      : leafId && entries.has(leafId)
-        ? leafId
-        : null;
+    leafId === undefined ? lastLeafId : leafId && entries.has(leafId) ? leafId : null;
   const rows = buildLegacyRows(entries, selectedLeafId);
-  if (legacyCache.size >= 4)
-    legacyCache.delete(legacyCache.keys().next().value as string);
+  if (legacyCache.size >= 4) legacyCache.delete(legacyCache.keys().next().value as string);
   legacyCache.set(sessionFile, {
     mtimeMs: stat.mtimeMs,
     size: stat.size,
@@ -177,10 +161,7 @@ function loadLegacyRows(
   return rows;
 }
 
-function buildLegacyRows(
-  entries: Map<string, RawEntry>,
-  leafId: string | null,
-): LegacyRow[] {
+function buildLegacyRows(entries: Map<string, RawEntry>, leafId: string | null): LegacyRow[] {
   const pathIds: string[] = [];
   const visited = new Set<string>();
   let current = leafId;
@@ -195,12 +176,7 @@ function buildLegacyRows(
   const rows: LegacyRow[] = [];
   for (const id of pathIds) {
     const entry = entries.get(id);
-    if (
-      !entry ||
-      entry.type !== "message" ||
-      !entry.message ||
-      typeof entry.message !== "object"
-    )
+    if (!entry || entry.type !== "message" || !entry.message || typeof entry.message !== "object")
       continue;
     const message = entry.message as {
       role?: unknown;
@@ -216,8 +192,7 @@ function buildLegacyRows(
       n: rows.length + 1,
       id,
       role: message.role,
-      toolName:
-        typeof message.toolName === "string" ? message.toolName : undefined,
+      toolName: typeof message.toolName === "string" ? message.toolName : undefined,
       text,
       searchText: text.toLowerCase(),
     });
@@ -234,8 +209,7 @@ function collectLegacyContent(content: unknown, out: string[]): void {
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     const value = block as { type?: unknown; text?: unknown };
-    if (value.type === "text" && typeof value.text === "string")
-      out.push(value.text);
+    if (value.type === "text" && typeof value.text === "string") out.push(value.text);
   }
 }
 
@@ -313,12 +287,7 @@ export async function legacyRecallExpand(
       truncated: false,
     };
   }
-  const sliced = sliceTextLines(
-    row.text,
-    options.startLine,
-    options.endLine,
-    options.maxBytes,
-  );
+  const sliced = sliceTextLines(row.text, options.startLine, options.endLine, options.maxBytes);
   return {
     found: true,
     n: row.n,
@@ -333,8 +302,7 @@ export async function legacyRecallExpand(
 }
 
 export type RecallArm = "legacy" | "current";
-export type RecallCaseId =
-  "branch-navigation" | "repeated-terms" | "expansion-fidelity";
+export type RecallCaseId = "branch-navigation" | "repeated-terms" | "expansion-fidelity";
 
 export interface NormalizedSearch {
   totalHits: number;
@@ -464,10 +432,7 @@ export const RECALL_CASES: readonly RecallCase[] = [
   },
   {
     id: "repeated-terms",
-    lines: [
-      messageLine("e1", null, "alpha only"),
-      messageLine("e2", "e1", "beta only"),
-    ],
+    lines: [messageLine("e1", null, "alpha only"), messageLine("e2", "e1", "beta only")],
     actions: [
       {
         kind: "search",
@@ -588,8 +553,7 @@ async function executeRecallAction(
       actual,
       passed,
       latencyMs: performance.now() - started,
-      topHitCorrect:
-        (actual.hits[0]?.id ?? null) === (action.expected.hits[0]?.id ?? null),
+      topHitCorrect: (actual.hits[0]?.id ?? null) === (action.expected.hits[0]?.id ?? null),
     };
   }
   const result =
@@ -622,11 +586,7 @@ export async function runRecallCase(
 ): Promise<RecallCaseRun> {
   const spec = RECALL_CASES.find((candidate) => candidate.id === caseId);
   if (!spec) throw new Error(`Unknown recall case: ${caseId}`);
-  const file = writeRecallFixture(
-    workDir,
-    `${caseId}-${arm}-${runIndex}.jsonl`,
-    spec.lines,
-  );
+  const file = writeRecallFixture(workDir, `${caseId}-${arm}-${runIndex}.jsonl`, spec.lines);
   const actions: RecallActionResult[] = [];
   let latencyMs = 0;
   let rowsIndexed = 0;
@@ -699,10 +659,7 @@ function ratio(numerator: number, denominator: number): number {
 function percentile(values: readonly number[], p: number): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(
-    sorted.length - 1,
-    Math.max(0, Math.ceil(sorted.length * p) - 1),
-  );
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1));
   return sorted[index] ?? 0;
 }
 
@@ -714,10 +671,7 @@ function makeCaseArmReport(runs: RecallCaseRun[]): RecallCaseArmReport {
   };
 }
 
-function makeArmSummary(
-  cases: readonly RecallCaseReport[],
-  arm: RecallArm,
-): RecallArmSummary {
+function makeArmSummary(cases: readonly RecallCaseReport[], arm: RecallArm): RecallArmSummary {
   const runs = cases.flatMap((report) => report[arm].runs);
   const actions = runs.flatMap((run) => run.actions);
   const searches = actions.filter((action) => action.kind === "search");
@@ -743,8 +697,7 @@ function makeArmSummary(
       runs.map((run) => run.latencyMs),
       0.95,
     ),
-    rowsIndexed:
-      runs.length === 0 ? 0 : Math.max(...runs.map((run) => run.rowsIndexed)),
+    rowsIndexed: runs.length === 0 ? 0 : Math.max(...runs.map((run) => run.rowsIndexed)),
   };
 }
 
@@ -832,14 +785,11 @@ function markdownReport(report: RecallAbReport): string {
   return lines.join("\n") + "\n";
 }
 
-export async function runRecallAbBenchmark(
-  options: RecallAbOptions = {},
-): Promise<RecallAbReport> {
+export async function runRecallAbBenchmark(options: RecallAbOptions = {}): Promise<RecallAbReport> {
   const timingRuns = Math.max(1, Math.floor(options.runs ?? 5));
   const ownsWorkDir = options.workDir === undefined;
   const workDir = options.workDir ?? makeRecallTempDir("recall-ab-");
-  const outputDir =
-    options.outputDir ?? path.resolve(import.meta.dirname, "results");
+  const outputDir = options.outputDir ?? path.resolve(import.meta.dirname, "results");
   mkdirSync(outputDir, { recursive: true });
   try {
     const runs: RecallCaseRun[] = [];
@@ -866,17 +816,13 @@ export async function runRecallAbBenchmark(
       measuredQuestion:
         "Does the current recall implementation improve exact active-lineage retrieval and distinct-term ranking compared with a frozen benchmark-only legacy ablation?",
       timingRuns,
-      baseline:
-        "benchmark-only reconstructed legacy ablation; not a historical version",
+      baseline: "benchmark-only reconstructed legacy ablation; not a historical version",
       summary: {
         legacy,
         current,
-        exactCasePassRateDelta:
-          current.exactCasePassRate - legacy.exactCasePassRate,
-        topHitCorrectnessDelta:
-          current.topHitCorrectRate - legacy.topHitCorrectRate,
-        expansionCorrectnessDelta:
-          current.expansionCorrectRate - legacy.expansionCorrectRate,
+        exactCasePassRateDelta: current.exactCasePassRate - legacy.exactCasePassRate,
+        topHitCorrectnessDelta: current.topHitCorrectRate - legacy.topHitCorrectRate,
+        expansionCorrectnessDelta: current.expansionCorrectRate - legacy.expansionCorrectRate,
       },
       verdict: chooseVerdict(current, legacy),
       cases,
@@ -886,25 +832,17 @@ export async function runRecallAbBenchmark(
       JSON.stringify(report, null, 2) + "\n",
       "utf8",
     );
-    writeFileSync(
-      path.join(outputDir, "recall-ab-report.md"),
-      markdownReport(report),
-      "utf8",
-    );
+    writeFileSync(path.join(outputDir, "recall-ab-report.md"), markdownReport(report), "utf8");
     return report;
   } finally {
     if (ownsWorkDir) rmSync(workDir, { recursive: true, force: true });
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const report = await runRecallAbBenchmark();
-    if (report.cases.some((reportCase) => !reportCase.current.passed))
-      process.exitCode = 1;
+    if (report.cases.some((reportCase) => !reportCase.current.passed)) process.exitCode = 1;
     console.log(
       `Recall A/B verdict: ${report.verdict}; reports written to ${path.resolve(import.meta.dirname, "results")}`,
     );

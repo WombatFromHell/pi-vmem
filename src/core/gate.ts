@@ -113,7 +113,10 @@ export function estimateMessageTokens(message: VmemMessageLike, charsPerToken = 
   return MESSAGE_FRAMING_TOKENS + estimateContentTokens(message.content, charsPerToken);
 }
 
-export function estimateMessagesTokens(messages: readonly VmemMessageLike[], charsPerToken = 4): number {
+export function estimateMessagesTokens(
+  messages: readonly VmemMessageLike[],
+  charsPerToken = 4,
+): number {
   let total = 0;
   for (const message of messages) {
     total += estimateMessageTokens(message, charsPerToken);
@@ -400,15 +403,10 @@ export function evaluateGate(input: EvaluateGateInput): GateDecision {
   const effectiveMinBatchTokens = input.runtime.minBatchTokens ?? input.config.minBatchTokens;
 
   if (mode === "local") {
-    return shouldFlushLocal(
-      input.coldTokensB,
-      input.totalTokens,
-      input.runtime.contextWindow,
-      {
-        localHighWaterRatio: input.config.localHighWaterRatio,
-        minBatchTokens: effectiveMinBatchTokens,
-      },
-    );
+    return shouldFlushLocal(input.coldTokensB, input.totalTokens, input.runtime.contextWindow, {
+      localHighWaterRatio: input.config.localHighWaterRatio,
+      minBatchTokens: effectiveMinBatchTokens,
+    });
   }
   const effectiveApiConfig: ApiGateConfig = {
     ...input.config,

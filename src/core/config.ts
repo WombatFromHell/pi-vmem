@@ -53,8 +53,18 @@ interface NumberSpec {
 }
 
 const NUMBERS = {
-  hotWindowTurns: { env: "VMEM_HOT_WINDOW", def: DEFAULT_ENGINE_SETTINGS.hotWindowTurns, min: 0, int: true },
-  minBatchTokens: { env: "VMEM_MIN_BATCH_TOKENS", def: DEFAULT_ENGINE_SETTINGS.minBatchTokens, min: 1, int: true },
+  hotWindowTurns: {
+    env: "VMEM_HOT_WINDOW",
+    def: DEFAULT_ENGINE_SETTINGS.hotWindowTurns,
+    min: 0,
+    int: true,
+  },
+  minBatchTokens: {
+    env: "VMEM_MIN_BATCH_TOKENS",
+    def: DEFAULT_ENGINE_SETTINGS.minBatchTokens,
+    min: 1,
+    int: true,
+  },
   minimumRequestsSinceCompaction: {
     env: "VMEM_MIN_REQUESTS_BETWEEN",
     def: DEFAULT_ENGINE_SETTINGS.minimumRequestsSinceCompaction,
@@ -66,11 +76,36 @@ const NUMBERS = {
     def: DEFAULT_ENGINE_SETTINGS.firstCompactionRequestScale,
     min: 1,
   },
-  cachePriceRatio: { env: "VMEM_CACHE_PRICE_RATIO", def: DEFAULT_ENGINE_SETTINGS.cachePriceRatio, min: 0, max: 1 },
-  localHighWaterRatio: { env: "VMEM_LOCAL_HIGH_WATER", def: DEFAULT_ENGINE_SETTINGS.localHighWaterRatio, min: 0.1, max: 0.99 },
-  estimatedRemainingTurns: { env: "VMEM_ESTIMATED_REMAINING_TURNS", def: DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns, min: 1, int: true },
-  hardCeilingRatio: { env: "VMEM_HARD_CEILING", def: DEFAULT_ENGINE_SETTINGS.hardCeilingRatio, min: 0.1, max: 0.99 },
-  maxReadRefBytes: { env: "VMEM_READ_REF_MAX_BYTES", def: DEFAULT_ENGINE_SETTINGS.maxReadRefBytes, min: 0, int: true },
+  cachePriceRatio: {
+    env: "VMEM_CACHE_PRICE_RATIO",
+    def: DEFAULT_ENGINE_SETTINGS.cachePriceRatio,
+    min: 0,
+    max: 1,
+  },
+  localHighWaterRatio: {
+    env: "VMEM_LOCAL_HIGH_WATER",
+    def: DEFAULT_ENGINE_SETTINGS.localHighWaterRatio,
+    min: 0.1,
+    max: 0.99,
+  },
+  estimatedRemainingTurns: {
+    env: "VMEM_ESTIMATED_REMAINING_TURNS",
+    def: DEFAULT_ENGINE_SETTINGS.estimatedRemainingTurns,
+    min: 1,
+    int: true,
+  },
+  hardCeilingRatio: {
+    env: "VMEM_HARD_CEILING",
+    def: DEFAULT_ENGINE_SETTINGS.hardCeilingRatio,
+    min: 0.1,
+    max: 0.99,
+  },
+  maxReadRefBytes: {
+    env: "VMEM_READ_REF_MAX_BYTES",
+    def: DEFAULT_ENGINE_SETTINGS.maxReadRefBytes,
+    min: 0,
+    int: true,
+  },
   retentionDays: { env: "VMEM_RETENTION_DAYS", def: DEFAULT_RETENTION_DAYS, min: 0, int: true },
   contextWindow: { env: "VMEM_CONTEXT_WINDOW", def: 0, min: 8_192, int: true },
 } satisfies Record<string, NumberSpec>;
@@ -100,7 +135,9 @@ const COMPACTION_MODES: readonly CompactionMode[] = ["vmem", "delegate"];
 // shortcut: "vctx" is the pre-rename mode name, accepted as an alias; drop once no config uses it
 const COMPACTION_ALIASES: Readonly<Record<string, CompactionMode>> = { vctx: "vmem" };
 const compactionMode = (value: unknown): string | undefined =>
-  value === undefined || value === null ? undefined : (COMPACTION_ALIASES[String(value)] ?? String(value));
+  value === undefined || value === null
+    ? undefined
+    : (COMPACTION_ALIASES[String(value)] ?? String(value));
 const FALSEY = new Set(["0", "false", "no", "off"]);
 const TRUTHY = new Set(["1", "true", "yes", "on"]);
 
@@ -123,7 +160,8 @@ function fromEnv(raw: string | undefined, spec: NumberSpec): number | undefined 
 }
 
 function fromFile(value: unknown, spec: NumberSpec): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || !inRange(value, spec)) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || !inRange(value, spec))
+    return undefined;
   return finish(value, spec);
 }
 
@@ -137,12 +175,20 @@ function fromEnvBool(raw: string | undefined): boolean | undefined {
 
 /** Comma-separated env list wins over the file array; both empty -> []. */
 function resolveStringList(envRaw: string | undefined, fileValue: string[] | undefined): string[] {
-  const fromEnv = envRaw?.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  const fromEnv = envRaw
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
   if (fromEnv && fromEnv.length > 0) return fromEnv;
   return fileValue ?? [];
 }
 
-function pick<T>(envRaw: string | undefined, fileValue: unknown, allowed: readonly T[], fallback: T): T {
+function pick<T>(
+  envRaw: string | undefined,
+  fileValue: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
   const fromEnvValue = allowed.find((v) => v === envRaw?.trim());
   if (fromEnvValue !== undefined) return fromEnvValue;
   if (allowed.some((v) => v === fileValue)) return fileValue as T;
@@ -168,9 +214,12 @@ export function parseVmemConfig(raw: string | undefined): VmemFileConfig {
   }
   const mode = MODES.find((m) => m === source.mode);
   if (mode) out.mode = mode;
-  if (typeof source.enableHsaEmptyWrap === "boolean") out.enableHsaEmptyWrap = source.enableHsaEmptyWrap;
+  if (typeof source.enableHsaEmptyWrap === "boolean")
+    out.enableHsaEmptyWrap = source.enableHsaEmptyWrap;
   if (Array.isArray(source.skipCustomTypes)) {
-    const types = source.skipCustomTypes.filter((t): t is string => typeof t === "string" && t.trim().length > 0);
+    const types = source.skipCustomTypes.filter(
+      (t): t is string => typeof t === "string" && t.trim().length > 0,
+    );
     if (types.length > 0) out.skipCustomTypes = types;
   }
 
@@ -185,7 +234,10 @@ export function parseVmemConfig(raw: string | undefined): VmemFileConfig {
 }
 
 /** env > file > default. Out-of-range values fall through to the next source. */
-export function resolveVmemConfig(file: VmemFileConfig, env: NodeJS.ProcessEnv): ResolvedVmemConfig {
+export function resolveVmemConfig(
+  file: VmemFileConfig,
+  env: NodeJS.ProcessEnv,
+): ResolvedVmemConfig {
   const num = (key: keyof typeof NUMBERS): number =>
     fromEnv(env[NUMBERS[key].env], NUMBERS[key]) ??
     fromFile(file[key], NUMBERS[key]) ??
@@ -206,19 +258,30 @@ export function resolveVmemConfig(file: VmemFileConfig, env: NodeJS.ProcessEnv):
     estimatedRemainingTurns: num("estimatedRemainingTurns"),
     hardCeilingRatio: num("hardCeilingRatio"),
     enableHsaEmptyWrap:
-      fromEnvBool(env.VMEM_HSA_EMPTY_WRAP) ?? file.enableHsaEmptyWrap ?? DEFAULT_ENGINE_SETTINGS.enableHsaEmptyWrap,
+      fromEnvBool(env.VMEM_HSA_EMPTY_WRAP) ??
+      file.enableHsaEmptyWrap ??
+      DEFAULT_ENGINE_SETTINGS.enableHsaEmptyWrap,
     maxReadRefBytes: num("maxReadRefBytes"),
     retentionDays: num("retentionDays"),
     contextWindow,
     skipCustomTypes: resolveStringList(env.VMEM_SKIP_CUSTOM_TYPES, file.skipCustomTypes),
     compaction: {
       enabled: fromEnvBool(env.VMEM_INTERCEPT_COMPACT) ?? file.compaction?.enabled ?? true,
-      mode: pick(compactionMode(env.VMEM_COMPACTION), compactionMode(file.compaction?.mode), COMPACTION_MODES, "vmem"),
+      mode: pick(
+        compactionMode(env.VMEM_COMPACTION),
+        compactionMode(file.compaction?.mode),
+        COMPACTION_MODES,
+        "vmem",
+      ),
     },
   };
 }
 
-export function hasExplicitOverride(key: ConfigKey, file: VmemFileConfig, env: NodeJS.ProcessEnv): boolean {
+export function hasExplicitOverride(
+  key: ConfigKey,
+  file: VmemFileConfig,
+  env: NodeJS.ProcessEnv,
+): boolean {
   const raw = env[ENV_KEYS[key]];
   if (raw !== undefined && raw.trim()) return true;
   if (key === "compaction.enabled") return typeof file.compaction?.enabled === "boolean";

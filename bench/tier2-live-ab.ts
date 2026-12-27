@@ -1,6 +1,14 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BENCHMARK_TASKS, type BenchmarkTask } from "./fixtures.ts";
@@ -126,7 +134,11 @@ async function runSingleArm(
   task.setup(workDir);
 
   const effectiveBudget = contextBudgetOverride ?? task.defaultContextBudget;
-  if (effectiveBudget !== undefined && effectiveBudget > 0 && effectiveBudget < modelContextWindow) {
+  if (
+    effectiveBudget !== undefined &&
+    effectiveBudget > 0 &&
+    effectiveBudget < modelContextWindow
+  ) {
     const reserveTokens = Math.max(16_384, modelContextWindow - effectiveBudget);
     const keepRecentTokens = keepRecentOverride ?? task.defaultKeepRecentTokens ?? 15_000;
     const piDir = path.join(workDir, ".pi");
@@ -251,11 +263,18 @@ async function runSingleArm(
             if (event.toolName === "read_ref") {
               readRefCalls += 1;
             }
-          } else if (event.type === "message_end" && event.message && typeof event.message === "object") {
+          } else if (
+            event.type === "message_end" &&
+            event.message &&
+            typeof event.message === "object"
+          ) {
             const msg = event.message as Record<string, unknown>;
             if (msg.role === "assistant" && msg.usage && typeof msg.usage === "object") {
               const u = msg.usage as Record<string, unknown>;
-              const cost = (u.cost && typeof u.cost === "object" ? u.cost : {}) as Record<string, unknown>;
+              const cost = (u.cost && typeof u.cost === "object" ? u.cost : {}) as Record<
+                string,
+                unknown
+              >;
               turns.push({
                 turn: turns.length + 1,
                 input: Number(u.input ?? 0),
@@ -361,7 +380,8 @@ async function runSingleArm(
     providerCacheReadTokens,
     providerCacheWriteTokens,
     providerTotalTokens,
-    providerWarmCacheHitRate: warmInputDenominator > 0 ? warmCacheReadNumerator / warmInputDenominator : 0,
+    providerWarmCacheHitRate:
+      warmInputDenominator > 0 ? warmCacheReadNumerator / warmInputDenominator : 0,
     providerCostUsd: providerCostUsd + compactionCostUsd,
     medianTurnMs: percentile(turnDurations, 0.5),
     p95TurnMs: percentile(turnDurations, 0.95),
@@ -377,7 +397,17 @@ function pct(r: number): string {
 function detectModelContextWindow(provider: string, model: string): number {
   const probe = spawnSync(
     "pi",
-    ["--provider", provider, "--model", model, "--mode", "rpc", "--no-session", "--no-mcp", "--no-tools"],
+    [
+      "--provider",
+      provider,
+      "--model",
+      model,
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--no-mcp",
+      "--no-tools",
+    ],
     {
       input: '{"id":"1","type":"get_state"}\n',
       encoding: "utf8",
@@ -389,9 +419,19 @@ function detectModelContextWindow(provider: string, model: string): number {
       if (!line.trim()) continue;
       try {
         const parsed = JSON.parse(line) as Record<string, unknown>;
-        const data = parsed.data && typeof parsed.data === "object" ? (parsed.data as Record<string, unknown>) : undefined;
-        const md = data?.model && typeof data.model === "object" ? (data.model as Record<string, unknown>) : undefined;
-        if (parsed.type === "response" && typeof md?.contextWindow === "number" && md.contextWindow > 0) {
+        const data =
+          parsed.data && typeof parsed.data === "object"
+            ? (parsed.data as Record<string, unknown>)
+            : undefined;
+        const md =
+          data?.model && typeof data.model === "object"
+            ? (data.model as Record<string, unknown>)
+            : undefined;
+        if (
+          parsed.type === "response" &&
+          typeof md?.contextWindow === "number" &&
+          md.contextWindow > 0
+        ) {
           return md.contextWindow;
         }
       } catch {
@@ -434,9 +474,11 @@ function parseArgs(argv: string[]): {
     else if (a === "--thinking" && argv[i + 1]) thinking = argv[++i]!;
     else if (a === "--timeout-ms" && argv[i + 1]) timeoutMs = Number(argv[++i]) || timeoutMs;
     else if (a === "--runs" && argv[i + 1]) runs = Math.max(1, Math.floor(Number(argv[++i]) || 1));
-    else if (a === "--context-budget" && argv[i + 1]) contextBudget = Number(argv[++i]) || undefined;
+    else if (a === "--context-budget" && argv[i + 1])
+      contextBudget = Number(argv[++i]) || undefined;
     else if (a === "--keep-recent" && argv[i + 1]) keepRecent = Number(argv[++i]) || undefined;
-    else if (a === "--model-context" && argv[i + 1]) modelContext = Number(argv[++i]) || modelContext;
+    else if (a === "--model-context" && argv[i + 1])
+      modelContext = Number(argv[++i]) || modelContext;
     else if (a === "--task" && argv[i + 1]) taskFilter = argv[++i];
     else if (a === "--arm" && argv[i + 1]) armFilter = argv[++i] as ArmName;
     else if (a === "--out" && argv[i + 1]) outPath = argv[++i];
@@ -467,7 +509,8 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const resolvedModelContext = opts.modelContext ?? detectModelContextWindow(opts.provider, opts.model);
+  const resolvedModelContext =
+    opts.modelContext ?? detectModelContextWindow(opts.provider, opts.model);
 
   console.log(
     `\n=== Tier 2 Live A/B Benchmark (${opts.provider} / ${opts.model}, window=${resolvedModelContext.toLocaleString()}, thinking=${opts.thinking}, runs=${opts.runs}) ===\n`,
@@ -521,10 +564,22 @@ async function main(): Promise<void> {
       for (const arm of arms) {
         const group = taskResults.filter((x) => x.arm === arm);
         const passed = group.filter((x) => x.passed).length;
-        const medCost = percentile(group.map((x) => x.providerCostUsd), 0.5);
-        const medWall = percentile(group.map((x) => x.wallClockMs), 0.5);
-        const medP95 = percentile(group.map((x) => x.p95TurnMs), 0.5);
-        const medHit = percentile(group.map((x) => x.providerWarmCacheHitRate), 0.5);
+        const medCost = percentile(
+          group.map((x) => x.providerCostUsd),
+          0.5,
+        );
+        const medWall = percentile(
+          group.map((x) => x.wallClockMs),
+          0.5,
+        );
+        const medP95 = percentile(
+          group.map((x) => x.p95TurnMs),
+          0.5,
+        );
+        const medHit = percentile(
+          group.map((x) => x.providerWarmCacheHitRate),
+          0.5,
+        );
         const totalCmp = group.reduce((a, x) => a + x.compactions, 0);
         const totalCmpMs = group.reduce((a, x) => a + x.compactionDurationMs, 0);
         const totalReadRef = group.reduce((a, x) => a + x.readRefCalls, 0);

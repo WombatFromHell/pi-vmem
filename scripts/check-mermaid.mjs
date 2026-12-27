@@ -31,5 +31,7 @@ for (const file of files) {
   }
 }
 
-console.log(`mermaid: ${checked - failed}/${checked} blocks valid across ${files.length} markdown files`);
+console.log(
+  `mermaid: ${checked - failed}/${checked} blocks valid across ${files.length} markdown files`,
+);
 process.exit(failed ? 1 : 0);

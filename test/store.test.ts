@@ -89,7 +89,10 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
       assert.doesNotMatch(read2.text, /TOP_SECRET_VALUE/);
       assert.match(read2.error ?? "", /symlink/i);
 
-      assert.throws(() => store2.writeRef("obs_001", "overwrite", { allowOverwrite: true }), /symlink/i);
+      assert.throws(
+        () => store2.writeRef("obs_001", "overwrite", { allowOverwrite: true }),
+        /symlink/i,
+      );
       assert.equal(readFileSync(secretFile, "utf8"), "TOP_SECRET_VALUE");
 
       // 3. Symlinked storageRoot itself
@@ -126,7 +129,9 @@ describe("VirtualContextStore security, immutability, and bounds", () => {
   });
 
   it("caps sliceTextLines by maxBytes on multi-line and single-line payloads safely", () => {
-    const multiLine = Array.from({ length: 20 }, (_, i) => `line ${i + 1}: ${"a".repeat(40)}`).join("\n");
+    const multiLine = Array.from({ length: 20 }, (_, i) => `line ${i + 1}: ${"a".repeat(40)}`).join(
+      "\n",
+    );
     const capped = sliceTextLines(multiLine, undefined, undefined, 200);
     assert.equal(capped.found, true);
     assert.equal(capped.truncated, true);

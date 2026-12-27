@@ -27,7 +27,9 @@ function canonicalSerialize(value: unknown, isTopLevel = false): string {
     return a < b ? -1 : a > b ? 1 : 0;
   });
 
-  const parts = keys.map((key) => `${JSON.stringify(key)}:${canonicalSerialize(record[key], false)}`);
+  const parts = keys.map(
+    (key) => `${JSON.stringify(key)}:${canonicalSerialize(record[key], false)}`,
+  );
   return `{${parts.join(",")}}`;
 }
 

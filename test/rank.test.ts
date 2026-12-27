@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { extractBlocks, selectBlocks } from "../src/core/rank.ts";
 import type { VmemMessageLike } from "../src/core/types.ts";
 
-const assistantCalls = (...calls: Array<{ name: string; arguments: unknown }>): VmemMessageLike => ({
+const assistantCalls = (
+  ...calls: Array<{ name: string; arguments: unknown }>
+): VmemMessageLike => ({
   role: "assistant",
   content: calls.map((c) => ({ type: "toolCall", name: c.name, arguments: c.arguments })),
 });
@@ -38,9 +40,16 @@ describe("ranked block selection", () => {
     ]);
     const chosen = selectBlocks(blocks, 25);
     assert.ok(chosen.length < blocks.length, "budget binds");
-    assert.ok(chosen.some((b) => b.kind === "error"), "the error survives");
+    assert.ok(
+      chosen.some((b) => b.kind === "error"),
+      "the error survives",
+    );
     const indexes = chosen.map((b) => b.index);
-    assert.deepEqual(indexes, [...indexes].sort((a, b) => a - b), "range order");
+    assert.deepEqual(
+      indexes,
+      [...indexes].sort((a, b) => a - b),
+      "range order",
+    );
   });
 
   it("is deterministic regardless of input order of equal-score blocks", () => {
@@ -53,8 +62,12 @@ describe("ranked block selection", () => {
       assistantCalls({ name: "bash", arguments: { command: "x" } }),
     ]);
     assert.deepEqual(
-      selectBlocks(a, 100).map((x) => x.text).sort(),
-      selectBlocks(b, 100).map((x) => x.text).sort(),
+      selectBlocks(a, 100)
+        .map((x) => x.text)
+        .sort(),
+      selectBlocks(b, 100)
+        .map((x) => x.text)
+        .sort(),
     );
   });
 

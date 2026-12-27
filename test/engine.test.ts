@@ -208,7 +208,8 @@ describe("VirtualContextEngine", () => {
         provider: "anthropic",
       });
       assert.equal(flushed.didFlush, true);
-      const frozenHandle = flushed.messages.find((m) => m.toolCallId === "tc_auth_1")!.content[0]!.text;
+      const frozenHandle = flushed.messages.find((m) => m.toolCallId === "tc_auth_1")!.content[0]!
+        .text;
       assert.match(frozenHandle, /^\[Paged out #obs_001 \| read src\/auth\.ts \|/);
 
       // Page in obs_001 with line range AND verify manifest retrieval.
@@ -511,7 +512,6 @@ describe("VirtualContextEngine", () => {
     }
   });
 
-
   it("counts tool-definition tokens and Pi's measured count, never the chars/4 estimate alone", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-tooltokens-"));
     try {
@@ -561,8 +561,7 @@ describe("VirtualContextEngine", () => {
       // Pi's measured count decides: a small estimate cannot cancel a compaction Pi says is
       // necessary when the reclaim cannot clear it.
       assert.equal(
-        engine
-          .canEmergencyFold(messages, { contextWindow: 40_000, minBatchTokens: 500 }, 64_000)
+        engine.canEmergencyFold(messages, { contextWindow: 40_000, minBatchTokens: 500 }, 64_000)
           .canFold,
         false,
       );
@@ -611,10 +610,15 @@ describe("VirtualContextEngine", () => {
       });
 
       assert.equal(res.didFlush, true);
-      assert.ok(res.foldedInBatch >= 5, `expected deep ceiling batch fold of >=5 cold files, got ${res.foldedInBatch}`);
+      assert.ok(
+        res.foldedInBatch >= 5,
+        `expected deep ceiling batch fold of >=5 cold files, got ${res.foldedInBatch}`,
+      );
       // Newest 2 assistant turns (Turn 8 summary + Turn 7 tc_bulk_7) remain strictly untouched!
       assert.equal(
-        res.messages.find((m) => m.toolCallId === "tc_bulk_7")!.content[0]!.text.startsWith("[Paged out"),
+        res.messages
+          .find((m) => m.toolCallId === "tc_bulk_7")!
+          .content[0]!.text.startsWith("[Paged out"),
         false,
       );
     } finally {
@@ -631,7 +635,7 @@ describe("VirtualContextEngine", () => {
         hotWindowTurns: 8,
         minHotWindowTurns: 2,
         hotWindowMaxRatio: 0.3, // 30% of 40k = 12k (normally keeps 4 turns of 3k)
-        hardCeilingRatio: 0.8,  // 32k ceiling
+        hardCeilingRatio: 0.8, // 32k ceiling
         minBatchTokens: 14_000,
       });
 
@@ -667,11 +671,15 @@ describe("VirtualContextEngine", () => {
       assert.equal(res.foldedInBatch, 7, "deep ceiling flush should fold turns 1..7 in one shot");
       // Newest 2 turns (tc_d_8 and tc_d_9) remain strictly untouched!
       assert.equal(
-        res.messages.find((m) => m.toolCallId === "tc_d_8")!.content[0]!.text.startsWith("[Paged out"),
+        res.messages
+          .find((m) => m.toolCallId === "tc_d_8")!
+          .content[0]!.text.startsWith("[Paged out"),
         false,
       );
       assert.equal(
-        res.messages.find((m) => m.toolCallId === "tc_d_9")!.content[0]!.text.startsWith("[Paged out"),
+        res.messages
+          .find((m) => m.toolCallId === "tc_d_9")!
+          .content[0]!.text.startsWith("[Paged out"),
         false,
       );
     } finally {
@@ -870,7 +878,12 @@ describe("VirtualContextEngine", () => {
         {
           role: "assistant",
           content: [
-            { type: "toolCall", id: "tc_reloaded", name: "read", arguments: { path: "src/recovered.ts" } },
+            {
+              type: "toolCall",
+              id: "tc_reloaded",
+              name: "read",
+              arguments: { path: "src/recovered.ts" },
+            },
           ],
         },
         makeToolResult("tc_reloaded", "read", payload, 11),
@@ -885,9 +898,16 @@ describe("VirtualContextEngine", () => {
       });
       assert.equal(folded.didFlush, true);
       assert.equal(folded.messages[0], leadingSys, "leading system message preserved by reference");
-      assert.equal(folded.messages[4], midSys, "mid-conversation system message preserved by reference");
+      assert.equal(
+        folded.messages[4],
+        midSys,
+        "mid-conversation system message preserved by reference",
+      );
       const foldedTool = folded.messages[3] as TestMessage;
-      assert.match(foldedTool.content[0]!.text, /^\[Paged out #obs_001 \| read src\/recovered\.ts \|/);
+      assert.match(
+        foldedTool.content[0]!.text,
+        /^\[Paged out #obs_001 \| read src\/recovered\.ts \|/,
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -912,8 +932,14 @@ describe("VirtualContextEngine", () => {
 describe("proven savings", () => {
   const runtime = { contextWindow: 200_000, provider: "anthropic" };
   const config = (sessionId: string, storageRoot: string) =>
-    ({ sessionId, storageRoot, hotWindowTurns: 3, minBatchTokens: 20_000,
-       estimatedRemainingTurns: 12, cachePriceRatio: 0.1 }) as never;
+    ({
+      sessionId,
+      storageRoot,
+      hotWindowTurns: 3,
+      minBatchTokens: 20_000,
+      estimatedRemainingTurns: 12,
+      cachePriceRatio: 0.1,
+    }) as never;
 
   const coldTurns = (idFor: (turn: number) => string, turns = 10): TestMessage[] => {
     const messages: TestMessage[] = [makeUser("Audit the repository", 1)];
@@ -930,7 +956,10 @@ describe("proven savings", () => {
     try {
       const engine = new VirtualContextEngine(config("proven-dup", tempDir));
       // Turns 8-10 reuse turn 1's tool call id: 10 results, 8 distinct artifacts.
-      const result = engine.projectMessages(coldTurns((t) => (t >= 8 ? "tc_1" : `tc_${t}`)), runtime);
+      const result = engine.projectMessages(
+        coldTurns((t) => (t >= 8 ? "tc_1" : `tc_${t}`)),
+        runtime,
+      );
       assert.ok(result.didFlush, "the batch folds");
       assert.equal(result.foldedInBatch, 7, "a repeated tool call id yields one artifact");
     } finally {
@@ -942,7 +971,10 @@ describe("proven savings", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-proven-"));
     try {
       const engine = new VirtualContextEngine(config("proven-handle", tempDir));
-      const first = engine.projectMessages(coldTurns((t) => `tc_${t}`), runtime);
+      const first = engine.projectMessages(
+        coldTurns((t) => `tc_${t}`),
+        runtime,
+      );
       assert.ok(first.foldedInBatch > 0, "the cold batch folds");
 
       const replay = [...(first.messages as unknown as TestMessage[]), makeAssistant("later", 999)];
@@ -956,7 +988,11 @@ describe("proven savings", () => {
 describe("cadence", () => {
   const runtime = { contextWindow: 200_000, provider: "anthropic" };
 
-  const coldEngine = (sessionId: string, storageRoot: string, overrides: Record<string, unknown> = {}) =>
+  const coldEngine = (
+    sessionId: string,
+    storageRoot: string,
+    overrides: Record<string, unknown> = {},
+  ) =>
     new VirtualContextEngine({
       sessionId,
       storageRoot,
@@ -972,7 +1008,9 @@ describe("cadence", () => {
     const messages: TestMessage[] = [makeUser(`task ${n}`, 1)];
     for (let i = 1; i <= n; i++) {
       messages.push(makeAssistant(`read ${i}`, i * 10));
-      messages.push(makeToolResult(`tc_${i}`, "read", generateFileLines(`f${i}`, 60, 80), i * 10 + 1));
+      messages.push(
+        makeToolResult(`tc_${i}`, "read", generateFileLines(`f${i}`, 60, 80), i * 10 + 1),
+      );
     }
     messages.push(makeAssistant("hot", 999));
     return messages;
@@ -991,7 +1029,11 @@ describe("cadence", () => {
         minimumRequestsSinceCompaction: 0,
         cachePriceRatio: 0.999,
       });
-      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "initial fold is allowed");
+      assert.equal(
+        engine.projectMessages(turn(6), runtime).didFlush,
+        true,
+        "initial fold is allowed",
+      );
 
       const messages: TestMessage[] = [
         ...turn(6),
@@ -1012,10 +1054,17 @@ describe("cadence", () => {
       });
       assert.equal(restored.restoreFromCheckpoints([engine.exportCheckpoint()]), true);
       const afterRestart = restored.projectMessages(messages, runtime);
-      assert.equal(afterRestart.didFlush, false, "checkpoint restore preserves generation stability");
+      assert.equal(
+        afterRestart.didFlush,
+        false,
+        "checkpoint restore preserves generation stability",
+      );
       assert.equal(afterRestart.gateDecision.suppressedBy, "generation");
 
-      const boundary = restored.projectMessages([...messages, makeUser("next task", 1000)], runtime);
+      const boundary = restored.projectMessages(
+        [...messages, makeUser("next task", 1000)],
+        runtime,
+      );
       assert.equal(boundary.didFlush, true, "a new user message starts the next generation");
 
       const forcedMessages: TestMessage[] = [
@@ -1060,12 +1109,15 @@ describe("cadence", () => {
         sessionUserMessageCount: 2,
       });
       assert.equal(after.gateDecision.reason, "break_even", "the gate wants the fold");
-      assert.equal(after.didFlush, true, "the raw active-session boundary must reopen the generation");
+      assert.equal(
+        after.didFlush,
+        true,
+        "the raw active-session boundary must reopen the generation",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
-
 
   it("does not reopen a generation when a forced fold receives an unobserved user", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-forced-generation-"));
@@ -1112,7 +1164,11 @@ describe("cadence", () => {
         cachePriceRatio: 0.999,
       });
       const initial = turn(6).slice(1);
-      assert.equal(engine.projectMessages(initial, runtime).didFlush, true, "tool-only initial fold");
+      assert.equal(
+        engine.projectMessages(initial, runtime).didFlush,
+        true,
+        "tool-only initial fold",
+      );
 
       const messages = [
         ...initial,
@@ -1147,7 +1203,11 @@ describe("cadence", () => {
 
       const restored = coldEngine("legacy-boundary", tempDir, overrides);
       assert.equal(restored.restoreFromCheckpoints([legacy]), true);
-      assert.equal(restored.projectMessages(initial, runtime).didFlush, false, "baseline is stable");
+      assert.equal(
+        restored.projectMessages(initial, runtime).didFlush,
+        false,
+        "baseline is stable",
+      );
 
       const messages = [
         ...initial,
@@ -1169,9 +1229,21 @@ describe("cadence", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-cadence-"));
     try {
       const engine = coldEngine("cadence", tempDir);
-      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold is allowed");
-      assert.equal(engine.projectMessages(turn(7), runtime).didFlush, false, "cooldown blocks the next");
-      assert.equal(engine.projectMessages(turn(8), runtime).didFlush, true, "then it is allowed again");
+      assert.equal(
+        engine.projectMessages(turn(6), runtime).didFlush,
+        true,
+        "first fold is allowed",
+      );
+      assert.equal(
+        engine.projectMessages(turn(7), runtime).didFlush,
+        false,
+        "cooldown blocks the next",
+      );
+      assert.equal(
+        engine.projectMessages(turn(8), runtime).didFlush,
+        true,
+        "then it is allowed again",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1183,7 +1255,11 @@ describe("cadence", () => {
       // The cooldown gates the projection path only: compaction must always be able to fold.
       const engine = coldEngine("cadence-forced", tempDir, { minBatchTokens: 200 });
       engine.projectMessages(turn(6), runtime); // folds, arms the cooldown
-      assert.equal(engine.forceBatchFold(turn(7), runtime).didFlush, true, "an emergency fold ignores it");
+      assert.equal(
+        engine.forceBatchFold(turn(7), runtime).didFlush,
+        true,
+        "an emergency fold ignores it",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1199,7 +1275,11 @@ describe("cadence", () => {
       const shortTask = [makeUser("new task", 1), ...turn(6).slice(1)];
       engine.projectMessages(shortTask, runtime);
       const narrowed = engine.projectMessages(shortTask, runtime);
-      assert.notEqual(narrowed.gateDecision.reason, "break_even", "the measured horizon narrowed the gate");
+      assert.notEqual(
+        narrowed.gateDecision.reason,
+        "break_even",
+        "the measured horizon narrowed the gate",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1208,7 +1288,11 @@ describe("cadence", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-debt-block-"));
     try {
       const engine = coldEngine("debt-blocks", tempDir, { minimumRequestsSinceCompaction: 1 });
-      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold pays no debt");
+      assert.equal(
+        engine.projectMessages(turn(6), runtime).didFlush,
+        true,
+        "first fold pays no debt",
+      );
       const debtAfterFold = engine.getStats().cacheDebtTokens;
       assert.ok(debtAfterFold > 0, "the fold left cache debt outstanding");
 
@@ -1280,7 +1364,12 @@ describe("cadence", () => {
           history = [
             ...history,
             makeAssistant(`read ${task}.${i}`, task * 100 + i * 10),
-            makeToolResult(id, "read", generateFileLines(`${task}-${i}`, 60, 80), task * 100 + i * 10 + 1),
+            makeToolResult(
+              id,
+              "read",
+              generateFileLines(`${task}-${i}`, 60, 80),
+              task * 100 + i * 10 + 1,
+            ),
           ];
         }
         engine.projectMessages(history, runtime);
@@ -1290,9 +1379,15 @@ describe("cadence", () => {
       assert.ok(samples > 0, "the session recorded intervals");
 
       // Core hands checkpoints to the adapter; restoring is a pure function of that array.
-      const restored = coldEngine("horizon-persist", tempDir, { minimumRequestsSinceCompaction: 1 });
+      const restored = coldEngine("horizon-persist", tempDir, {
+        minimumRequestsSinceCompaction: 1,
+      });
       assert.equal(restored.restoreFromCheckpoints([engine.exportCheckpoint()]), true);
-      assert.equal(restored.getStats().horizonSamples, samples, "the checkpoint carried the horizon");
+      assert.equal(
+        restored.getStats().horizonSamples,
+        samples,
+        "the checkpoint carried the horizon",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

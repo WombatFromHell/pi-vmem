@@ -66,7 +66,11 @@ export const BENCHMARK_TASKS: readonly BenchmarkTask[] = [
       VMEM_ESTIMATED_REMAINING_TURNS: "100",
     },
     setup(workDir: string): void {
-      writeRel(workDir, "package.json", JSON.stringify({ name: "bench-orders", type: "module" }, null, 2));
+      writeRel(
+        workDir,
+        "package.json",
+        JSON.stringify({ name: "bench-orders", type: "module" }, null, 2),
+      );
 
       for (let i = 1; i <= 14; i++) {
         const num = String(i).padStart(2, "0");
@@ -203,7 +207,11 @@ Follow these steps in order:
     },
     naiveRollingEnv: {},
     setup(workDir: string): void {
-      writeRel(workDir, "package.json", JSON.stringify({ name: "bench-rates", type: "module" }, null, 2));
+      writeRel(
+        workDir,
+        "package.json",
+        JSON.stringify({ name: "bench-rates", type: "module" }, null, 2),
+      );
 
       const specRows: string[] = [];
       for (let i = 1; i <= 140; i++) {
@@ -234,7 +242,10 @@ ${specRows.join("\n")}
 
       for (let i = 1; i <= 6; i++) {
         const num = String(i).padStart(2, "0");
-        const callsCalc = i === 4 ? `import { computeApacSgFeeCents } from "../calc.mjs";\nexport const USES_CALC = true;\nexport function sample() { return computeApacSgFeeCents(20000); }` : `export const USES_CALC = false;`;
+        const callsCalc =
+          i === 4
+            ? `import { computeApacSgFeeCents } from "../calc.mjs";\nexport const USES_CALC = true;\nexport function sample() { return computeApacSgFeeCents(20000); }`
+            : `export const USES_CALC = false;`;
         writeRel(
           workDir,
           `src/subsystems/sub_${num}.mjs`,
@@ -297,7 +308,11 @@ Follow these steps strictly in order:
     vmemEnv: {},
     naiveRollingEnv: {},
     setup(workDir: string): void {
-      writeRel(workDir, "package.json", JSON.stringify({ name: "bench-rebates", type: "module" }, null, 2));
+      writeRel(
+        workDir,
+        "package.json",
+        JSON.stringify({ name: "bench-rebates", type: "module" }, null, 2),
+      );
       writeRel(
         workDir,
         "src/billing/rebates.mjs",
@@ -349,7 +364,11 @@ There is an off-by-one bug in the rebate function (previously named \`calculateL
     defaultContextBudget: 40_000,
     defaultKeepRecentTokens: 10_000,
     setup(workDir: string): void {
-      writeRel(workDir, "package.json", JSON.stringify({ name: "bench-gauntlet", type: "module" }, null, 2));
+      writeRel(
+        workDir,
+        "package.json",
+        JSON.stringify({ name: "bench-gauntlet", type: "module" }, null, 2),
+      );
 
       const makeSpecPad = (tag: string, count: number): string => {
         const rows: string[] = [];

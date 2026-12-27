@@ -27,7 +27,14 @@ describe("deterministic compaction summary", () => {
       isSplitTurn: false,
       fileOps: fileOps(["src/core/gate.ts"], ["src/core/engine.ts"], []),
     });
-    for (const header of ["## Task", "## Files", "## Execution Anchors", "## Paged Out", "## Current State", "## Carried Forward"]) {
+    for (const header of [
+      "## Task",
+      "## Files",
+      "## Execution Anchors",
+      "## Paged Out",
+      "## Current State",
+      "## Carried Forward",
+    ]) {
       assert.match(out, new RegExp(`^${header}`, "m"), header);
     }
   });
@@ -47,11 +54,7 @@ describe("deterministic compaction summary", () => {
       messagesToSummarize: [user("t"), assistant("a")],
       turnPrefixMessages: [],
       isSplitTurn: false,
-      fileOps: fileOps(
-        ["src/b.ts", "src/a.ts", "src/b.ts"],
-        ["src/z.ts"],
-        ["src/m.ts"],
-      ),
+      fileOps: fileOps(["src/b.ts", "src/a.ts", "src/b.ts"], ["src/z.ts"], ["src/m.ts"]),
     });
     const read = out.match(/## Files Modified \/ Examined\n([\s\S]*?)\n\n##/)?.[1] ?? "";
     assert.match(read, /src\/a\.ts/);
@@ -79,7 +82,10 @@ describe("deterministic compaction summary", () => {
     const out = buildDeterministicSummary({
       messagesToSummarize: [
         user("t"),
-        toolResult("bash", "[Paged out #obs_042 | bash ls | 12 lines, 1.0KB | Call read_ref(\"obs_042\") if needed]"),
+        toolResult(
+          "bash",
+          '[Paged out #obs_042 | bash ls | 12 lines, 1.0KB | Call read_ref("obs_042") if needed]',
+        ),
         assistant("a"),
       ],
       turnPrefixMessages: [],
@@ -142,38 +148,38 @@ describe("deterministic compaction summary", () => {
 });
 
 it("excludes configured customTypes from the summary input", () => {
-    const boilerplate = {
-      role: "custom",
-      customType: "auto-continue",
-      content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
-    } as unknown as VmemMessageLike;
-    const out = buildDeterministicSummary({
-      messagesToSummarize: [user("real task"), boilerplate, assistant("real answer")],
-      turnPrefixMessages: [],
-      isSplitTurn: false,
-      fileOps: fileOps([], [], []),
-      skipCustomTypes: ["auto-continue"],
-    });
-    assert.ok(!out.includes("obs_007"), "skipped message contributes nothing");
-    assert.match(out, /^## Task\nreal task$/m);
+  const boilerplate = {
+    role: "custom",
+    customType: "auto-continue",
+    content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
+  } as unknown as VmemMessageLike;
+  const out = buildDeterministicSummary({
+    messagesToSummarize: [user("real task"), boilerplate, assistant("real answer")],
+    turnPrefixMessages: [],
+    isSplitTurn: false,
+    fileOps: fileOps([], [], []),
+    skipCustomTypes: ["auto-continue"],
   });
+  assert.ok(!out.includes("obs_007"), "skipped message contributes nothing");
+  assert.match(out, /^## Task\nreal task$/m);
+});
 
-  it("keeps custom messages when nothing is configured to skip", () => {
-    const boilerplate = {
-      role: "custom",
-      customType: "auto-continue",
-      content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
-    } as unknown as VmemMessageLike;
-    const out = buildDeterministicSummary({
-      messagesToSummarize: [user("real task"), boilerplate],
-      turnPrefixMessages: [],
-      isSplitTurn: false,
-      fileOps: fileOps([], [], []),
-    });
-    assert.match(out, /obs_007/);
+it("keeps custom messages when nothing is configured to skip", () => {
+  const boilerplate = {
+    role: "custom",
+    customType: "auto-continue",
+    content: '[Paged out #obs_007 | bash ls | 3 lines, 10B | Call read_ref("obs_007") if needed]',
+  } as unknown as VmemMessageLike;
+  const out = buildDeterministicSummary({
+    messagesToSummarize: [user("real task"), boilerplate],
+    turnPrefixMessages: [],
+    isSplitTurn: false,
+    fileOps: fileOps([], [], []),
   });
+  assert.match(out, /obs_007/);
+});
 
-  describe("size-relative summary budget", () => {
+describe("size-relative summary budget", () => {
   it("scales with the number of summarized blocks between a floor and a ceiling", () => {
     const cpt = 4;
     assert.equal(summaryBudgetChars(10, cpt), 1100 * cpt, "floor");
@@ -186,7 +192,9 @@ it("excludes configured customTypes from the summary input", () => {
     const args = {
       messagesToSummarize: [
         user("do a lot of work"),
-        ...Array.from({ length: 20 }, (_, i) => assistant(`assistant message number ${i} with some length to it`)),
+        ...Array.from({ length: 20 }, (_, i) =>
+          assistant(`assistant message number ${i} with some length to it`),
+        ),
       ],
       turnPrefixMessages: [],
       isSplitTurn: false,
@@ -208,7 +216,11 @@ it("excludes configured customTypes from the summary input", () => {
       messagesToSummarize: [user("t"), assistant("a")],
       turnPrefixMessages: [],
       isSplitTurn: false,
-      fileOps: fileOps(Array.from({ length: 60 }, (_, i) => `src/${"x".repeat(60)}-${i}.ts`), [], []),
+      fileOps: fileOps(
+        Array.from({ length: 60 }, (_, i) => `src/${"x".repeat(60)}-${i}.ts`),
+        [],
+        [],
+      ),
     };
     const atFour = buildDeterministicSummary(args);
     const atSix = buildDeterministicSummary({ ...args, charsPerToken: 6 });

@@ -89,11 +89,16 @@ export class HorizonTracker {
   }
 
   snapshot(): { intervals: number[]; sinceBoundary: number; window: number } {
-    return { intervals: [...this.intervals], sinceBoundary: this.sinceBoundary, window: this.window };
+    return {
+      intervals: [...this.intervals],
+      sinceBoundary: this.sinceBoundary,
+      window: this.window,
+    };
   }
 
   restore(snapshot: { intervals?: number[]; sinceBoundary?: number; window?: number }): void {
-    if (Array.isArray(snapshot.intervals)) this.intervals = snapshot.intervals.filter((n) => Number.isFinite(n) && n > 0);
+    if (Array.isArray(snapshot.intervals))
+      this.intervals = snapshot.intervals.filter((n) => Number.isFinite(n) && n > 0);
     if (typeof snapshot.sinceBoundary === "number") this.sinceBoundary = snapshot.sinceBoundary;
     if (typeof snapshot.window === "number") this.window = snapshot.window;
   }

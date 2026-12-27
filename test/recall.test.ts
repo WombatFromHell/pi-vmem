@@ -38,7 +38,12 @@ function toolResult(id: string, parentId: string | null, toolName: string, text:
   });
 }
 
-function customMessage(id: string, parentId: string | null, customType: string, text: string): string {
+function customMessage(
+  id: string,
+  parentId: string | null,
+  customType: string,
+  text: string,
+): string {
   return JSON.stringify({
     type: "custom_message",
     id,
@@ -71,7 +76,15 @@ describe("recallSearch — indexing and lineage", () => {
   it("numbers message entries root→leaf and skips non-message entries", async () => {
     const file = sessionFile([
       user("e1", null, "alpha one"),
-      JSON.stringify({ type: "compaction", id: "c1", parentId: "e1", timestamp: TS, summary: "NEEDLE_COMPACT", firstKeptEntryId: "e1", tokensBefore: 1 }),
+      JSON.stringify({
+        type: "compaction",
+        id: "c1",
+        parentId: "e1",
+        timestamp: TS,
+        summary: "NEEDLE_COMPACT",
+        firstKeptEntryId: "e1",
+        tokensBefore: 1,
+      }),
       assistant("e2", "c1", [{ type: "text", text: "beta two" }]),
       toolResult("e3", "e2", "bash", "gamma three"),
     ]);
@@ -123,7 +136,14 @@ describe("recallSearch — indexing and lineage", () => {
     const file = sessionFile([
       user("e1", null, "base row"),
       customMessage("e2", "e1", "noise", "NEEDLE_NOISE"),
-      JSON.stringify({ type: "custom", id: "e3", parentId: "e2", timestamp: TS, customType: "vmem-journal", data: { marker: "NEEDLE_JOURNAL" } }),
+      JSON.stringify({
+        type: "custom",
+        id: "e3",
+        parentId: "e2",
+        timestamp: TS,
+        customType: "vmem-journal",
+        data: { marker: "NEEDLE_JOURNAL" },
+      }),
     ]);
     const kept = await recallSearch(file, { query: "NEEDLE_NOISE" });
     assert.equal(kept.totalHits, 1);
@@ -140,7 +160,12 @@ describe("recallSearch — indexing and lineage", () => {
         { type: "text", text: "plain text here" },
         { type: "thinking", thinking: "NEEDLE_THINK", thinkingSignature: "sig" },
         { type: "image", data: "AAAA", mimeType: "image/png" },
-        { type: "toolCall", id: "tc1", name: "bash", arguments: { command: "ls -la", pad: "A".repeat(5000) } },
+        {
+          type: "toolCall",
+          id: "tc1",
+          name: "bash",
+          arguments: { command: "ls -la", pad: "A".repeat(5000) },
+        },
       ]),
     ]);
     assert.equal((await recallSearch(file, { query: "plain" })).totalHits, 1);
@@ -153,10 +178,7 @@ describe("recallSearch — indexing and lineage", () => {
   });
 
   it("terminates on a corrupted parentId cycle", { timeout: 5000 }, async () => {
-    const file = sessionFile([
-      user("e1", "e2", "CYCLE_ONE"),
-      user("e2", "e1", "CYCLE_TWO"),
-    ]);
+    const file = sessionFile([user("e1", "e2", "CYCLE_ONE"), user("e2", "e1", "CYCLE_TWO")]);
     const result = await recallSearch(file, { query: "CYCLE_ONE" });
     assert.equal(result.totalHits, 1);
     assert.equal(result.hits[0]!.role, "user");
@@ -233,9 +255,13 @@ describe("recallSearch — robustness", () => {
     const file = path.join(dir, `session-malformed-${fileSeq++}.jsonl`);
     writeFileSync(
       file,
-      [HEADER, user("e1", null, "GOOD_ONE"), "{bad json", assistant("e2", "e1", [{ type: "text", text: "GOOD_TWO" }]), '{"type":"message","id":"trunc"'].join(
-        "\n",
-      ), // last line: mid-write, no newline
+      [
+        HEADER,
+        user("e1", null, "GOOD_ONE"),
+        "{bad json",
+        assistant("e2", "e1", [{ type: "text", text: "GOOD_TWO" }]),
+        '{"type":"message","id":"trunc"',
+      ].join("\n"), // last line: mid-write, no newline
     );
     const result = await recallSearch(file, { query: "GOOD_ONE GOOD_TWO" });
     assert.equal(result.totalHits, 2);
@@ -265,7 +291,9 @@ describe("recallSearch — robustness", () => {
     assert.equal((await recallSearch(file, { query: "CACHE_FIRST" })).totalHits, 1);
   });
 
-  it("stays linear on a 20k-row session (parse + search + expand smoke)", { timeout: 30000 }, async () => {
+  it("stays linear on a 20k-row session (parse + search + expand smoke)", {
+    timeout: 30000,
+  }, async () => {
     const lines: string[] = [];
     let parentId: string | null = null;
     for (let i = 0; i < 20000; i++) {
@@ -288,7 +316,10 @@ describe("recallSearch — robustness", () => {
 
 describe("recallExpand", () => {
   it("returns the full text of a row with honest metadata", async () => {
-    const file = sessionFile([user("e1", null, "expand target line one"), user("e2", "e1", "second row")]);
+    const file = sessionFile([
+      user("e1", null, "expand target line one"),
+      user("e2", "e1", "second row"),
+    ]);
     const result = await recallExpand(file, 2);
     assert.equal(result.found, true);
     assert.equal(result.truncated, false);
@@ -325,7 +356,10 @@ describe("recallExpand", () => {
   });
 
   it("cannot expand rows filtered out by skipCustomTypes", async () => {
-    const file = sessionFile([user("e1", null, "kept row"), customMessage("e2", "e1", "noise", "filtered row")]);
+    const file = sessionFile([
+      user("e1", null, "kept row"),
+      customMessage("e2", "e1", "noise", "filtered row"),
+    ]);
     const result = await recallExpand(file, 2, { skipCustomTypes: ["noise"] });
     assert.equal(result.found, false);
     assert.equal(result.totalRows, 1);

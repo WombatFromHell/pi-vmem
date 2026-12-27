@@ -30,11 +30,7 @@ it("S1 legacy ablation exposes stale leaf cache and repeated-term ranking", asyn
       query: "BETA_BRANCH",
       leafId: "d",
     });
-    assert.equal(
-      navigated.hits[0]?.id,
-      "b",
-      "legacy cache is intentionally not leaf-aware",
-    );
+    assert.equal(navigated.hits[0]?.id, "b", "legacy cache is intentionally not leaf-aware");
     const expanded = await legacyRecallExpand(branchFile, 2, { leafId: "d" });
     assert.ok(expanded.text.includes("BETA_BRANCH"));
 
@@ -45,11 +41,7 @@ it("S1 legacy ablation exposes stale leaf cache and repeated-term ranking", asyn
     const ranked = await legacyRecallSearch(repeatedFile, {
       query: "alpha alpha beta",
     });
-    assert.equal(
-      ranked.hits[0]?.id,
-      "e1",
-      "legacy scores repeated terms independently",
-    );
+    assert.equal(ranked.hits[0]?.id, "e1", "legacy scores repeated terms independently");
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
@@ -58,11 +50,7 @@ it("S1 legacy ablation exposes stale leaf cache and repeated-term ranking", asyn
 it("S2 current arm passes all exact lineage, ranking, and expansion checks", async () => {
   const workDir = makeRecallTempDir("recall-ab-s2-");
   try {
-    for (const caseId of [
-      "branch-navigation",
-      "repeated-terms",
-      "expansion-fidelity",
-    ] as const) {
+    for (const caseId of ["branch-navigation", "repeated-terms", "expansion-fidelity"] as const) {
       const result = await runRecallCase("current", caseId, workDir);
       assert.equal(
         result.passed,

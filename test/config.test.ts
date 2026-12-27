@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_ENGINE_SETTINGS } from "../src/core/gate.ts";
-import {
-  hasExplicitOverride,
-  parseVmemConfig,
-  resolveVmemConfig,
-} from "../src/core/config.ts";
+import { hasExplicitOverride, parseVmemConfig, resolveVmemConfig } from "../src/core/config.ts";
 
 const env = (raw: Record<string, string> = {}): NodeJS.ProcessEnv =>
   raw as unknown as NodeJS.ProcessEnv;
@@ -42,13 +38,17 @@ describe("pi-vmem-config.json resolution", () => {
     assert.equal("futureKnob" in resolved, false);
   });
 
-  it("reads the pre-rename \"vctx\" compaction mode as \"vmem\"", () => {
-    const fromFile = resolveVmemConfig(parseVmemConfig(JSON.stringify({ compaction: { mode: "vctx" } })), env());
+  it('reads the pre-rename "vctx" compaction mode as "vmem"', () => {
+    const fromFile = resolveVmemConfig(
+      parseVmemConfig(JSON.stringify({ compaction: { mode: "vctx" } })),
+      env(),
+    );
     assert.equal(fromFile.compaction.mode, "vmem");
     const fromEnv = resolveVmemConfig(parseVmemConfig("{}"), env({ VMEM_COMPACTION: "vctx" }));
     assert.equal(fromEnv.compaction.mode, "vmem");
     assert.equal(
-      resolveVmemConfig(parseVmemConfig("{}"), env({ VMEM_COMPACTION: "delegate" })).compaction.mode,
+      resolveVmemConfig(parseVmemConfig("{}"), env({ VMEM_COMPACTION: "delegate" })).compaction
+        .mode,
       "delegate",
       "the alias must not swallow other modes",
     );
@@ -115,19 +115,31 @@ it("reads skipCustomTypes from the file and lets env override it", () => {
   const file = parseVmemConfig(JSON.stringify({ skipCustomTypes: ["a", "b", 3] }));
   assert.deepEqual(file.skipCustomTypes, ["a", "b"]);
   assert.deepEqual(resolveVmemConfig(file, {}).skipCustomTypes, ["a", "b"]);
-  assert.deepEqual(resolveVmemConfig(file, { VMEM_SKIP_CUSTOM_TYPES: "x, y " }).skipCustomTypes, ["x", "y"]);
+  assert.deepEqual(resolveVmemConfig(file, { VMEM_SKIP_CUSTOM_TYPES: "x, y " }).skipCustomTypes, [
+    "x",
+    "y",
+  ]);
   assert.deepEqual(resolveVmemConfig({}, {}).skipCustomTypes, []);
 });
 
 it("reads the cadence knobs from env, then defaults", () => {
-  const resolved = resolveVmemConfig({}, {
-    VMEM_MIN_REQUESTS_BETWEEN: "3",
-    VMEM_FIRST_FOLD_SCALE: "1.5",
-  });
+  const resolved = resolveVmemConfig(
+    {},
+    {
+      VMEM_MIN_REQUESTS_BETWEEN: "3",
+      VMEM_FIRST_FOLD_SCALE: "1.5",
+    },
+  );
   assert.equal(resolved.minimumRequestsSinceCompaction, 3);
   assert.equal(resolved.firstCompactionRequestScale, 1.5);
 
   const fallback = resolveVmemConfig({}, {});
-  assert.equal(fallback.minimumRequestsSinceCompaction, DEFAULT_ENGINE_SETTINGS.minimumRequestsSinceCompaction);
-  assert.equal(fallback.firstCompactionRequestScale, DEFAULT_ENGINE_SETTINGS.firstCompactionRequestScale);
+  assert.equal(
+    fallback.minimumRequestsSinceCompaction,
+    DEFAULT_ENGINE_SETTINGS.minimumRequestsSinceCompaction,
+  );
+  assert.equal(
+    fallback.firstCompactionRequestScale,
+    DEFAULT_ENGINE_SETTINGS.firstCompactionRequestScale,
+  );
 });

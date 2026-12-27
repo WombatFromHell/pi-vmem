@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -41,7 +49,10 @@ describe("Own-cache LCP accounting meter", () => {
         { didFlush: false, flushCount: 0, faultCount: 0, pinnedCount: 0, foldedCount: 0 },
       );
       assert.equal(rec2.isFirstTurn, false);
-      assert.ok(rec2.hitRate > 0.95, `expected >95% cache hit rate on append turn, got ${rec2.hitRate}`);
+      assert.ok(
+        rec2.hitRate > 0.95,
+        `expected >95% cache hit rate on append turn, got ${rec2.hitRate}`,
+      );
       assert.equal(rec2.cacheHitTokens, Math.min(rec2.promptTokens, rec2.lcpTokens));
 
       // Turn 3 appends another large payload (still no flush).
@@ -55,13 +66,20 @@ describe("Own-cache LCP accounting meter", () => {
         { didFlush: false, flushCount: 0, faultCount: 0, pinnedCount: 0, foldedCount: 0 },
       );
       // LCP matches the entire Turn 2 prompt (~half of Turn 3 since largePayload2 doubled the prompt).
-      assert.ok(rec3.lcpTokens >= rec2.promptTokens - 2, "LCP should retain full prior turn prefix");
+      assert.ok(
+        rec3.lcpTokens >= rec2.promptTokens - 2,
+        "LCP should retain full prior turn prefix",
+      );
 
       // Turn 4 performs a batch flush replacing tc1's large payload with a compact handle.
       const turn4FlushedMessages = [
         { role: "user", content: "Inspect auth.ts" },
         { role: "assistant", content: "Reading auth.ts" },
-        { role: "toolResult", toolCallId: "tc1", content: '[Paged out #obs_001 | read auth.ts | Call read_ref("obs_001")]' },
+        {
+          role: "toolResult",
+          toolCallId: "tc1",
+          content: '[Paged out #obs_001 | read auth.ts | Call read_ref("obs_001")]',
+        },
         { role: "assistant", content: "Looks good, checking db.ts" },
         { role: "toolResult", toolCallId: "tc2", content: "small output" },
         { role: "assistant", content: "Reading db.ts" },
@@ -79,10 +97,7 @@ describe("Own-cache LCP accounting meter", () => {
       );
 
       // Turn 5 appends after the flush: cache hit rate immediately recovers to >95%!
-      const turn5Messages = [
-        ...turn4FlushedMessages,
-        { role: "user", content: "Next step" },
-      ];
+      const turn5Messages = [...turn4FlushedMessages, { role: "user", content: "Next step" }];
       const rec5 = meter.recordRequest(
         { model: "claude", system: systemPrompt, messages: turn5Messages },
         { didFlush: false, flushCount: 1, faultCount: 0, pinnedCount: 0, foldedCount: 1 },
@@ -110,7 +125,10 @@ describe("Own-cache LCP accounting meter", () => {
     const runA = new OwnCacheMeter();
     const runB = new OwnCacheMeter();
 
-    const payload = { system: "shared prompt", messages: [{ role: "user", content: "hello world" }] };
+    const payload = {
+      system: "shared prompt",
+      messages: [{ role: "user", content: "hello world" }],
+    };
     runA.recordRequest(payload);
     const recB = runB.recordRequest(payload);
 

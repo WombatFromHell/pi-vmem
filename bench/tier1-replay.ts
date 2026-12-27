@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -73,15 +81,24 @@ function buildSyntheticTraces(): ReplayTrace[] {
   // 1. Long-horizon codebase audit: 36 turns, 20 large reads (~8-14KB each) + simulated fault on obs_001.
   {
     const messages: ReplayMessage[] = [
-      { role: "user", content: [{ type: "text", text: "Audit all 20 modules and fix architectural defects." }] },
+      {
+        role: "user",
+        content: [{ type: "text", text: "Audit all 20 modules and fix architectural defects." }],
+      },
     ];
     for (let t = 1; t <= 36; t++) {
       messages.push({
         role: "assistant",
-        content: [{ type: "text", text: `Turn ${t}: inspecting next module and cross-referencing findings.` }],
+        content: [
+          {
+            type: "text",
+            text: `Turn ${t}: inspecting next module and cross-referencing findings.`,
+          },
+        ],
       });
       if (t <= 22) {
-        const fileName = t === 1 ? "src/auth.ts" : `src/modules/module_${String(t).padStart(2, "0")}.ts`;
+        const fileName =
+          t === 1 ? "src/auth.ts" : `src/modules/module_${String(t).padStart(2, "0")}.ts`;
         const sizeChars = t % 3 === 0 ? 48_000 : 32_000; // 8k-12k tokens each
         messages.push({
           role: "toolResult",
@@ -124,7 +141,10 @@ function buildSyntheticTraces(): ReplayTrace[] {
   // 2. Short-horizon bug fix: 10 turns, ~16k total tokens (must NEVER prematurely flush!).
   {
     const messages: ReplayMessage[] = [
-      { role: "user", content: [{ type: "text", text: "Fix off-by-one error in pagination helper." }] },
+      {
+        role: "user",
+        content: [{ type: "text", text: "Fix off-by-one error in pagination helper." }],
+      },
     ];
     for (let t = 1; t <= 10; t++) {
       messages.push({
@@ -152,12 +172,20 @@ function buildSyntheticTraces(): ReplayTrace[] {
   // 3. Error-heavy debugging loop: 28 turns mixing large failing stack traces (isError=true) and file reads.
   {
     const messages: ReplayMessage[] = [
-      { role: "user", content: [{ type: "text", text: "Debug flaky integration suite until green." }] },
+      {
+        role: "user",
+        content: [{ type: "text", text: "Debug flaky integration suite until green." }],
+      },
     ];
     for (let t = 1; t <= 28; t++) {
       messages.push({
         role: "assistant",
-        content: [{ type: "text", text: `Turn ${t}: analyzing failure trace and inspecting related files.` }],
+        content: [
+          {
+            type: "text",
+            text: `Turn ${t}: analyzing failure trace and inspecting related files.`,
+          },
+        ],
       });
       const isErr = t % 4 === 0;
       messages.push({
@@ -165,7 +193,9 @@ function buildSyntheticTraces(): ReplayTrace[] {
         toolCallId: `tc_err_${t}`,
         toolName: isErr ? "bash" : "read",
         inputArgs: isErr ? { command: `npm test -- case_${t}` } : { path: `src/svc_${t}.ts` },
-        content: [{ type: "text", text: makePayload(isErr ? `ERROR_TRACE_${t}` : `svc_${t}`, 24_000) }],
+        content: [
+          { type: "text", text: makePayload(isErr ? `ERROR_TRACE_${t}` : `svc_${t}`, 24_000) },
+        ],
         isError: isErr,
       });
     }
@@ -294,7 +324,10 @@ function loadAnonymizedSessionTrace(filePath: string, index: number): ReplayTrac
           charLen += b.thinking.length;
         } else if (b.type === "toolCall") {
           const callId = typeof b.id === "string" ? b.id : "";
-          const args = b.arguments && typeof b.arguments === "object" ? (b.arguments as Record<string, unknown>) : {};
+          const args =
+            b.arguments && typeof b.arguments === "object"
+              ? (b.arguments as Record<string, unknown>)
+              : {};
           charLen += (typeof b.name === "string" ? b.name.length : 0) + JSON.stringify(args).length;
           if (callId) {
             const p =
@@ -303,7 +336,10 @@ function loadAnonymizedSessionTrace(filePath: string, index: number): ReplayTrac
                 : typeof args.file_path === "string"
                   ? args.file_path
                   : undefined;
-            toolCallArgShape.set(callId, p ? { path: getAnonPath(p) } : { command: `anon_cmd_${callId}` });
+            toolCallArgShape.set(
+              callId,
+              p ? { path: getAnonPath(p) } : { command: `anon_cmd_${callId}` },
+            );
           }
         }
       }
@@ -573,7 +609,9 @@ function main(): void {
     const rAn = r.effectiveTokens.anthropic_c01_w125 ?? 0;
     const pAn = p.effectiveTokens.anthropic_c01_w125 ?? 0;
 
-    console.log(`Trace: ${row.traceId} (turns=${row.assistantTurns}, peakRaw=${row.peakRawTokens.toLocaleString()} tok)`);
+    console.log(
+      `Trace: ${row.traceId} (turns=${row.assistantTurns}, peakRaw=${row.peakRawTokens.toLocaleString()} tok)`,
+    );
     console.log(
       `  vanilla       | raw=${v.totalRawPromptTokens.toLocaleString().padStart(10)} | warmHit=${pct(v.warmCacheHitRate).padStart(6)} | flushes= 0 | billed(c=0.1,w=1.0)=${Math.round(vDS).toLocaleString().padStart(9)} | billed(c=0.1,w=1.25)=${Math.round(vAn).toLocaleString().padStart(9)}`,
     );
@@ -614,7 +652,11 @@ function main(): void {
   const outDir = path.resolve(import.meta.dirname, "results");
   mkdirSync(outDir, { recursive: true });
   const outPath = path.join(outDir, "tier1-report.json");
-  writeFileSync(outPath, `${JSON.stringify({ generatedAt: new Date().toISOString(), results }, null, 2)}\n`, "utf8");
+  writeFileSync(
+    outPath,
+    `${JSON.stringify({ generatedAt: new Date().toISOString(), results }, null, 2)}\n`,
+    "utf8",
+  );
   console.log(`\nSaved JSON report to ${outPath}`);
 }
 

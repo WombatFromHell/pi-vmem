@@ -45,7 +45,11 @@ const SHELL_ERROR_PATTERN = /\b(?:command exited with code|exit code:)\s+[1-9]\d
 const SHELL_TOOLS = new Set(["bash", "powershell", "exec", "shell"]);
 
 function isToolResultMessage(message: VmemMessageLike): message is VmemToolResultLike {
-  return message.role === "toolResult" && typeof message.toolCallId === "string" && message.toolCallId.length > 0;
+  return (
+    message.role === "toolResult" &&
+    typeof message.toolCallId === "string" &&
+    message.toolCallId.length > 0
+  );
 }
 
 function isTextBlock(block: unknown): block is VmemTextBlock {
@@ -383,14 +387,24 @@ export class VirtualContextEngine {
     const generationBlocked =
       this.config.stableGeneration && !atForcedCeiling && this.flushCount > 0 && !boundary;
     // Surface the engine-side blocker; debt and cooldown retain their existing priority.
-    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && (coolingDown || debtBlocks || generationBlocked)) {
+    if (
+      gateDecision.shouldFlush &&
+      analysis.candidates.length > 0 &&
+      (coolingDown || debtBlocks || generationBlocked)
+    ) {
       gateDecision = {
         ...gateDecision,
         suppressedBy: debtBlocks ? "debt" : coolingDown ? "cooldown" : "generation",
       };
     }
 
-    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && !coolingDown && !debtBlocks && !generationBlocked) {
+    if (
+      gateDecision.shouldFlush &&
+      analysis.candidates.length > 0 &&
+      !coolingDown &&
+      !debtBlocks &&
+      !generationBlocked
+    ) {
       for (const candidate of analysis.candidates) {
         const ref = this.persistCandidateRef(candidate);
         foldedRefs.push(ref);
@@ -512,10 +526,12 @@ export class VirtualContextEngine {
     // Pi's measured count decides "are we over the line"; vmem's chars/4 estimate only says
     // how much folding could reclaim, and reclaim is discounted so estimator optimism cannot
     // cancel a compaction Pi already decided was necessary.
-    const before = typeof piTokensBefore === "number" && piTokensBefore > 0 ? piTokensBefore : totalTokens;
+    const before =
+      typeof piTokensBefore === "number" && piTokensBefore > 0 ? piTokensBefore : totalTokens;
     const clearsCeiling = before - EMERGENCY_RECLAIM_DISCOUNT * reclaimableTokens < ceiling;
     // Anti-thrash floor: never fold a token-light batch that leaves the ceiling untouched.
-    const meaningfulBatch = reclaimableTokens >= minBatch || before >= runtimeInfo.contextWindow * 0.95;
+    const meaningfulBatch =
+      reclaimableTokens >= minBatch || before >= runtimeInfo.contextWindow * 0.95;
     return {
       canFold: candidates.length > 0 && reclaimableTokens > 0 && meaningfulBatch && clearsCeiling,
       candidateCount: candidates.length,
@@ -692,7 +708,13 @@ export class VirtualContextEngine {
 
   private formatTruncationFooter(
     refId: string,
-    result: { truncated?: boolean; startLine: number; endLine: number; totalLines: number; nextStartLine?: number },
+    result: {
+      truncated?: boolean;
+      startLine: number;
+      endLine: number;
+      totalLines: number;
+      nextStartLine?: number;
+    },
     maxBytes?: number,
   ): string {
     if (!result.truncated || !maxBytes) {
@@ -830,8 +852,7 @@ export class VirtualContextEngine {
     const projectedTokensPerMessage = new Array<number>(messages.length);
     // Tool schemas are billed but live outside the system prompt; counting them keeps the
     // gate honest as plugins are added (see RuntimeContextInfo.toolTokens).
-    let totalTokens =
-      (runtimeInfo.systemPromptTokens ?? 0) + (runtimeInfo.toolTokens ?? 0);
+    let totalTokens = (runtimeInfo.systemPromptTokens ?? 0) + (runtimeInfo.toolTokens ?? 0);
 
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]!;
@@ -864,7 +885,9 @@ export class VirtualContextEngine {
     });
     const candidates: ColdCandidate[] = [];
     const seenToolCallIds = new Set<string>();
-    let recoveredToolInputs: Map<string, { name?: string; input: Record<string, unknown> }> | undefined;
+    let recoveredToolInputs:
+      | Map<string, { name?: string; input: Record<string, unknown> }>
+      | undefined;
 
     for (let i = 0; i < hotStartIndex; i++) {
       const msg = messages[i]!;

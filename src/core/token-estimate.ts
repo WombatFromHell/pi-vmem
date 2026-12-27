@@ -79,7 +79,9 @@ export const estimateMessageContentChars = (content: unknown): number => {
       }
       case "toolResult": {
         const nested = block.content;
-        return sum + (typeof nested === "string" ? nested.length : safeJsonStringify(nested).length);
+        return (
+          sum + (typeof nested === "string" ? nested.length : safeJsonStringify(nested).length)
+        );
       }
       case "image":
         return sum + IMAGE_CONTENT_CHARS;
