@@ -56,6 +56,8 @@ export interface EngineConfig {
   enableHsaEmptyWrap: boolean;
   /** Maximum UTF-8 bytes returned by a single read_ref call (0 disables cap). */
   maxReadRefBytes: number;
+  /** Economic folds stay within one generation until a new user boundary. */
+  stableGeneration: boolean;
 }
 
 export type EngineConfigInput = Partial<EngineConfig> & {
@@ -116,6 +118,8 @@ export interface EngineCheckpoint extends FoldedState {
   cacheDebt?: { tokens: number };
   requestsSinceFlush?: number;
   userMessageCount?: number;
+  /** Whether zero is an observed count, rather than an unknown legacy checkpoint. */
+  userMessageCountKnown?: boolean;
 }
 
 export interface RuntimeContextInfo {
@@ -136,6 +140,8 @@ export interface RuntimeContextInfo {
   charsPerToken?: number;
   /** True when the active model reports non-zero API billing rates (distinguishes LAN proxies from free local rigs). */
   hasModelCost?: boolean;
+  /** Raw active-session user count; projected messages can omit compacted history. */
+  sessionUserMessageCount?: number;
 }
 
 export type GateDecisionReason =
@@ -157,6 +163,8 @@ export interface GateDecision {
   contextWindow: number;
   expectedSavings: number;
   recomputePenalty: number;
+  /** Set when the gate said flush but the engine suppressed it. */
+  suppressedBy?: "debt" | "cooldown" | "generation";
 }
 
 export interface RecordToolResultInput {
@@ -228,6 +236,7 @@ export interface EngineStats {
   faultCount: number;
   tokensSavedTotal: number;
   horizonSamples: number;
+  cacheDebtTokens: number;
   pinnedArtifacts: string[];
 }
 

@@ -1258,3 +1258,63 @@ describe("compaction stall sequence: one warning per episode, never a wedge", ()
     }
   });
 });
+describe("review regression: compaction boundaries", () => {
+  it("uses the raw active-session user count after Pi compacts the projection", async () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-ext-compacted-boundary-"));
+    try {
+      await withEnv(
+        {
+          VMEM_MIN_REQUESTS_BETWEEN: "0",
+          VMEM_MIN_BATCH_TOKENS: "1000",
+          VMEM_CACHE_PRICE_RATIO: "0.999",
+        },
+        async () => {
+          const rawUser = (id: string) => ({
+            type: "message",
+            id,
+            parentId: null,
+            message: { role: "user", content: id },
+          });
+          const rawBranch = [rawUser("old-user")];
+          const h = createMockHarness({
+            cwd: tempDir,
+            sessionId: "compacted-boundary-ext",
+            hasUI: false,
+            contextWindow: 200_000,
+            branchEntries: rawBranch,
+          });
+
+          const first = buildFlushMessages(18, 120);
+          for (const event of first.toolEvents) h.emit("tool_result", event);
+          assert.ok(h.emit("context_with_system", { messages: first.messages }), "initial fold");
+
+          // Let the default cooldown elapse without adding another user boundary.
+          h.emit("context_with_system", { messages: first.messages });
+          h.emit("context_with_system", { messages: first.messages });
+          const second = buildFlushMessages(18, 120);
+          const messages = second.messages.map((message) =>
+            message.role === "toolResult"
+              ? { ...message, toolCallId: `second_${String(message.toolCallId)}` }
+              : message,
+          );
+          const toolEvents = second.toolEvents.map((event) => ({
+            ...event,
+            toolCallId: `second_${String(event.toolCallId)}`,
+            input: { path: `src/second_${String(event.toolCallId)}.ts` },
+          }));
+          for (const event of toolEvents) h.emit("tool_result", event);
+          h.setBranchEntries([...rawBranch, rawUser("new-user")]);
+          h.setProjectionMessages(messages);
+
+          // The projection still has one user after compaction; the raw branch has two.
+          assert.ok(
+            h.emit("context_with_system", { messages }),
+            "the new raw user must reopen the generation for an economic fold",
+          );
+        },
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});

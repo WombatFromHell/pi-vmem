@@ -184,6 +184,7 @@ describe("VirtualContextEngine", () => {
         estimatedRemainingTurns: 12,
         cachePriceRatio: 0.1,
         minimumRequestsSinceCompaction: 1, // this test folds twice back to back on purpose
+        stableGeneration: false, // this test intentionally folds twice in one generation
       });
 
       const authPayload = generateFileLines("auth", 60, 80); // ~4800 chars = ~1200 tokens
@@ -963,6 +964,7 @@ describe("cadence", () => {
       minBatchTokens: 1_000,
       estimatedRemainingTurns: 12,
       cachePriceRatio: 0.1,
+      stableGeneration: false, // cadence/debt fixtures exercise the legacy rolling policy
       ...overrides,
     } as never);
 
@@ -975,6 +977,193 @@ describe("cadence", () => {
     messages.push(makeAssistant("hot", 999));
     return messages;
   };
+
+  it("keeps economic folds inside one stable generation until a user boundary", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-stable-generation-"));
+    try {
+      // Omit stableGeneration to pin the production default.
+      const engine = new VirtualContextEngine({
+        sessionId: "stable-generation",
+        storageRoot: tempDir,
+        hotWindowTurns: 1,
+        minBatchTokens: 1_000,
+        estimatedRemainingTurns: 12,
+        minimumRequestsSinceCompaction: 0,
+        cachePriceRatio: 0.999,
+      });
+      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "initial fold is allowed");
+
+      const messages: TestMessage[] = [
+        ...turn(6),
+        makeAssistant("read 7", 990),
+        makeToolResult("tc_7", "read", generateFileLines("g7", 52, 80), 991),
+        makeAssistant("x".repeat(1600), 992),
+        makeToolResult("tc_8", "read", generateFileLines("h8", 2, 80), 993),
+      ];
+      const blocked = engine.projectMessages(messages, runtime);
+      assert.equal(blocked.gateDecision.reason, "break_even", "the gate itself wants the fold");
+      assert.equal(blocked.didFlush, false, "the current generation must stay stable");
+      assert.equal(blocked.gateDecision.suppressedBy, "generation");
+
+      const restored = coldEngine("stable-generation", tempDir, {
+        minimumRequestsSinceCompaction: 0,
+        stableGeneration: true,
+        cachePriceRatio: 0.999,
+      });
+      assert.equal(restored.restoreFromCheckpoints([engine.exportCheckpoint()]), true);
+      const afterRestart = restored.projectMessages(messages, runtime);
+      assert.equal(afterRestart.didFlush, false, "checkpoint restore preserves generation stability");
+      assert.equal(afterRestart.gateDecision.suppressedBy, "generation");
+
+      const boundary = restored.projectMessages([...messages, makeUser("next task", 1000)], runtime);
+      assert.equal(boundary.didFlush, true, "a new user message starts the next generation");
+
+      const forcedMessages: TestMessage[] = [
+        ...messages,
+        makeUser("next task", 1000),
+        makeAssistant("read 8", 1100),
+        makeToolResult("tc_9", "read", generateFileLines("g9", 52, 80), 1101),
+        makeAssistant("x2".repeat(1600), 1102),
+        makeToolResult("tc_10", "read", generateFileLines("h10", 2, 80), 1103),
+      ];
+      const forced = restored.projectMessages(forcedMessages, { ...runtime, contextWindow: 1_000 });
+      assert.equal(forced.gateDecision.reason, "hard_ceiling");
+      assert.equal(forced.didFlush, true, "safety folds override generation stability");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the active raw session user count after compaction", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-compacted-boundary-"));
+    try {
+      const engine = coldEngine("compacted-boundary", tempDir, {
+        minimumRequestsSinceCompaction: 0,
+        stableGeneration: true,
+        cachePriceRatio: 0.999,
+      });
+      assert.equal(
+        engine.projectMessages(turn(6), { ...runtime, sessionUserMessageCount: 1 }).didFlush,
+        true,
+        "initial fold is allowed",
+      );
+
+      // Pi compaction drops the old user from the projection, while the raw active
+      // session still contains it. A second raw user is a real task boundary.
+      const compactedProjection = turn(6).map((message) =>
+        message.role === "toolResult"
+          ? { ...message, toolCallId: `compacted_${message.toolCallId}` }
+          : message,
+      );
+      const after = engine.projectMessages(compactedProjection, {
+        ...runtime,
+        sessionUserMessageCount: 2,
+      });
+      assert.equal(after.gateDecision.reason, "break_even", "the gate wants the fold");
+      assert.equal(after.didFlush, true, "the raw active-session boundary must reopen the generation");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+
+  it("does not reopen a generation when a forced fold receives an unobserved user", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-forced-generation-"));
+    try {
+      const engine = coldEngine("forced-generation", tempDir, {
+        minimumRequestsSinceCompaction: 0,
+        stableGeneration: true,
+        cachePriceRatio: 0.999,
+      });
+      assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "initial fold");
+
+      const withSecondUser: TestMessage[] = [
+        ...turn(6),
+        makeUser("next task", 1000),
+        makeAssistant("read 7", 1001),
+        makeToolResult("tc_7", "read", generateFileLines("g7", 52, 80), 1002),
+        makeAssistant("x".repeat(1600), 1003),
+        makeToolResult("tc_8", "read", generateFileLines("h8", 2, 80), 1004),
+      ];
+      assert.equal(engine.forceBatchFold(withSecondUser, runtime).didFlush, true, "forced fold");
+
+      const after = [
+        ...withSecondUser,
+        makeAssistant("read 9", 1005),
+        makeToolResult("tc_9", "read", generateFileLines("g9", 52, 80), 1006),
+        makeAssistant("x2".repeat(1600), 1007),
+        makeToolResult("tc_10", "read", generateFileLines("h10", 2, 80), 1008),
+      ];
+      const projected = engine.projectMessages(after, runtime);
+      assert.equal(projected.gateDecision.reason, "break_even", "the gate wants another fold");
+      assert.equal(projected.didFlush, false, "the forced fold must close this generation");
+      assert.equal(projected.gateDecision.suppressedBy, "generation");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows the first user boundary after a tool-only fold", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-first-user-"));
+    try {
+      const engine = coldEngine("first-user", tempDir, {
+        minimumRequestsSinceCompaction: 0,
+        stableGeneration: true,
+        cachePriceRatio: 0.999,
+      });
+      const initial = turn(6).slice(1);
+      assert.equal(engine.projectMessages(initial, runtime).didFlush, true, "tool-only initial fold");
+
+      const messages = [
+        ...initial,
+        makeUser("first task", 1000),
+        makeAssistant("read 7", 1001),
+        makeToolResult("tc_7", "read", generateFileLines("g7", 52, 80), 1002),
+        makeAssistant("x".repeat(1600), 1003),
+        makeToolResult("tc_8", "read", generateFileLines("h8", 2, 80), 1004),
+      ];
+      const projected = engine.projectMessages(messages, runtime);
+      assert.equal(projected.gateDecision.reason, "break_even", "the gate wants a fold");
+      assert.equal(projected.didFlush, true, "the first user is a new boundary");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a legacy checkpoint without a user count as a baseline", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-legacy-boundary-"));
+    try {
+      const overrides = {
+        minimumRequestsSinceCompaction: 0,
+        stableGeneration: true,
+        cachePriceRatio: 0.999,
+      };
+      const engine = coldEngine("legacy-boundary", tempDir, overrides);
+      const initial = turn(6).slice(1);
+      assert.equal(engine.projectMessages(initial, runtime).didFlush, true, "initial fold");
+      const legacy: Record<string, unknown> = { ...engine.exportCheckpoint() };
+      delete legacy.userMessageCount;
+      delete legacy.userMessageCountKnown;
+
+      const restored = coldEngine("legacy-boundary", tempDir, overrides);
+      assert.equal(restored.restoreFromCheckpoints([legacy]), true);
+      assert.equal(restored.projectMessages(initial, runtime).didFlush, false, "baseline is stable");
+
+      const messages = [
+        ...initial,
+        makeUser("first task", 1000),
+        makeAssistant("read 7", 1001),
+        makeToolResult("tc_7", "read", generateFileLines("g7", 52, 80), 1002),
+        makeAssistant("x".repeat(1600), 1003),
+        makeToolResult("tc_8", "read", generateFileLines("h8", 2, 80), 1004),
+      ];
+      const projected = restored.projectMessages(messages, runtime);
+      assert.equal(projected.gateDecision.reason, "break_even", "the gate wants a fold");
+      assert.equal(projected.didFlush, true, "the first user after the baseline is a boundary");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 
   it("does not fold two turns in a row", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-cadence-"));
@@ -1015,23 +1204,70 @@ describe("cadence", () => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
-
-  it("makes the next fold repay what the last one cost", () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-debt-"));
+  it("blocks a fold the gate approved while cache debt is outstanding, then repays", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-debt-block-"));
     try {
-      const engine = coldEngine("debt", tempDir, { minimumRequestsSinceCompaction: 1 });
+      const engine = coldEngine("debt-blocks", tempDir, { minimumRequestsSinceCompaction: 1 });
       assert.equal(engine.projectMessages(turn(6), runtime).didFlush, true, "first fold pays no debt");
+      const debtAfterFold = engine.getStats().cacheDebtTokens;
+      assert.ok(debtAfterFold > 0, "the fold left cache debt outstanding");
 
-      // A single cold result is far cheaper to fold than the debt the last fold wrote.
-      const small = [makeUser("tiny task", 1), makeAssistant("read", 10), makeToolResult("tc_small", "read", generateFileLines("small", 4, 80), 11)];
-      for (let i = 0; i < 3; i++) {
-        assert.equal(engine.projectMessages(small, runtime).didFlush, false, "debt blocks a batch that cannot repay it");
+      // tc_7 is a fresh cold candidate that clears min-batch and break-even on its
+      // own, but its expected savings are smaller than the debt the last fold wrote:
+      // the gate wants the fold, and the debt alone blocks it. (The previous shape of
+      // this test projected a sub-min-batch result inside the hot window, which never
+      // reached the debt check at all.)
+      const messages: TestMessage[] = [
+        ...turn(6),
+        makeAssistant("read 7", 990),
+        makeToolResult("tc_7", "read", generateFileLines("g7", 52, 80), 991),
+        makeAssistant("x".repeat(1600), 992),
+        makeToolResult("tc_8", "read", generateFileLines("h8", 2, 80), 993),
+      ];
+      const blocked = engine.projectMessages(messages, runtime);
+      assert.equal(blocked.gateDecision.reason, "break_even", "the gate itself wants the fold");
+      assert.equal(blocked.didFlush, false, "debt blocks it");
+      assert.equal(blocked.gateDecision.suppressedBy, "debt", "debt is the provable blocker");
+      assert.ok(
+        engine.getStats().cacheDebtTokens < debtAfterFold,
+        "the blocked request still repays the debt",
+      );
+
+      // Repayment resumes: each further request reads the folded prefix again, the
+      // debt drops below the batch's expected savings, and the fold proceeds.
+      let flushed = blocked;
+      for (let i = 0; i < 30 && !flushed.didFlush; i++) {
+        flushed = engine.projectMessages(messages, runtime);
       }
+      assert.equal(flushed.didFlush, true, "repayment unblocks the fold");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
 
+  it("prices the debt ledger at the runtime cache price the gate used", () => {
+    const dirConfig = mkdtempSync(path.join(tmpdir(), "vmem-debt-price-c-"));
+    const dirRuntime = mkdtempSync(path.join(tmpdir(), "vmem-debt-price-r-"));
+    try {
+      const configEngine = coldEngine("debt-price-config", dirConfig);
+      const runtimeEngine = coldEngine("debt-price-runtime", dirRuntime);
+      assert.equal(configEngine.projectMessages(turn(6), runtime).didFlush, true);
+      const runtimeHalf = { ...runtime, cachePriceRatio: 0.5 };
+      assert.equal(runtimeEngine.projectMessages(turn(6), runtimeHalf).didFlush, true);
+      const debtConfig = configEngine.getStats().cacheDebtTokens;
+      const debtRuntime = runtimeEngine.getStats().cacheDebtTokens;
+      assert.ok(debtRuntime > 0);
+      // Premium at c=0.5 is 1x the post-fold tokens, at c=0.1 it is 9x. The gate
+      // already prices the fold with the runtime ratio; the ledger must agree.
+      assert.ok(
+        Math.abs(debtConfig - 9 * debtRuntime) < 1e-6,
+        `config=${debtConfig} runtime=${debtRuntime}`,
+      );
+    } finally {
+      rmSync(dirConfig, { recursive: true, force: true });
+      rmSync(dirRuntime, { recursive: true, force: true });
+    }
+  });
   it("keeps the measured horizon across a restart", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-horizon-persist-"));
     try {

@@ -153,7 +153,12 @@ function buildRuntimeInfo(
   const hasExplicitMinBatch = hasExplicitOverride("minBatchTokens", FILE_CONFIG, process.env);
   const cost = model?.cost;
   const hasModelCost = (cost?.input ?? 0) > 0 || (cost?.cacheRead ?? 0) > 0;
-
+  const branch = ctx.sessionManager.getBranch();
+  const hasRawMessages = branch.some((entry) => entry.type === "message");
+  // Compaction can remove old user messages from the projection, but not from Pi's raw branch.
+  const sessionUserMessageCount = hasRawMessages
+    ? branch.filter((entry) => entry.type === "message" && entry.message.role === "user").length
+    : undefined;
   return {
     contextWindow: effectiveContextWindow,
     provider: model?.provider,
@@ -168,6 +173,7 @@ function buildRuntimeInfo(
       : computeAdaptiveMinBatchTokens(effectiveContextWindow, DEFAULT_ENGINE_SETTINGS.minBatchTokens),
     charsPerToken,
     hasModelCost,
+    sessionUserMessageCount,
   };
 }
 

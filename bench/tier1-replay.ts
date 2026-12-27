@@ -370,6 +370,7 @@ function replayArm(
       sessionId: `${trace.id}-${arm}`,
       storageRoot,
       ...DEFAULT_ENGINE_SETTINGS,
+      stableGeneration: false,
       minBatchTokens: 1,
       cachePriceRatio: 0.999,
       estimatedRemainingTurns: 1_000,

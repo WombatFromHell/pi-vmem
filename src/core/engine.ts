@@ -229,6 +229,7 @@ export class VirtualContextEngine {
   // No compaction yet is "long cooled down", so the first eligible request is not blocked.
   private requestsSinceFlush = Number.POSITIVE_INFINITY;
   private userMessageCount = 0;
+  private userMessageCountKnown = false;
   private flushCount = 0;
   private faultCount = 0;
   private tokensSavedTotal = 0;
@@ -326,7 +327,7 @@ export class VirtualContextEngine {
     messages: readonly TMessage[],
     runtimeInfo: RuntimeContextInfo,
   ): ProjectMessagesResult<TMessage> {
-    this.observeRequest(messages);
+    const boundary = this.observeRequest(messages, runtimeInfo);
 
     let analysis = this.analyzeColdCandidates(messages, runtimeInfo);
     let gateDecision = this.evaluateCandidatesGate(analysis, runtimeInfo);
@@ -365,15 +366,31 @@ export class VirtualContextEngine {
     const coolingDown =
       this.requestsSinceFlush < this.config.minimumRequestsSinceCompaction && !atForcedCeiling;
 
+    // Price the ledger with the same cache ratio the gate resolved (a runtime override
+    // wins over config), or the debt model and the break-even test price one fold
+    // differently and the two halves of a single economic decision disagree.
+    const effectiveCachePriceRatio = runtimeInfo.cachePriceRatio ?? this.config.cachePriceRatio;
+
     // A request that reads the folded prefix instead of rewriting it pays the last fold down.
-    this.debt.repay(gateDecision.suffixTokensS * (1 - this.config.cachePriceRatio));
+    this.debt.repay(gateDecision.suffixTokensS * (1 - effectiveCachePriceRatio));
 
     const debtBlocks =
       this.debt.outstanding > 0 &&
       gateDecision.expectedSavings < this.debt.outstanding &&
       !atForcedCeiling;
 
-    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && !coolingDown && !debtBlocks) {
+    // After the initial fold, only a new user message may start another economic generation.
+    const generationBlocked =
+      this.config.stableGeneration && !atForcedCeiling && this.flushCount > 0 && !boundary;
+    // Surface the engine-side blocker; debt and cooldown retain their existing priority.
+    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && (coolingDown || debtBlocks || generationBlocked)) {
+      gateDecision = {
+        ...gateDecision,
+        suppressedBy: debtBlocks ? "debt" : coolingDown ? "cooldown" : "generation",
+      };
+    }
+
+    if (gateDecision.shouldFlush && analysis.candidates.length > 0 && !coolingDown && !debtBlocks && !generationBlocked) {
       for (const candidate of analysis.candidates) {
         const ref = this.persistCandidateRef(candidate);
         foldedRefs.push(ref);
@@ -385,7 +402,7 @@ export class VirtualContextEngine {
       this.flushCount += 1;
       this.tokensSavedTotal += reclaimedTokens;
       this.requestsSinceFlush = 0;
-      this.debt.accrue(analysis.totalTokens - reclaimedTokens, this.config.cachePriceRatio);
+      this.debt.accrue(analysis.totalTokens - reclaimedTokens, effectiveCachePriceRatio);
       didFlush = true;
     }
 
@@ -518,6 +535,7 @@ export class VirtualContextEngine {
     const foldedRefs: RefRecord[] = [];
 
     if (candidates.length > 0) {
+      this.observeRequest(messages, runtimeInfo);
       for (const candidate of candidates) {
         const ref = this.persistCandidateRef(candidate);
         foldedRefs.push(ref);
@@ -528,6 +546,7 @@ export class VirtualContextEngine {
       }
       this.flushCount += 1;
       this.tokensSavedTotal += reclaimedTokens;
+      this.requestsSinceFlush = 0;
     }
 
     const applied = this.applyFoldedMap(messages);
@@ -582,6 +601,7 @@ export class VirtualContextEngine {
       faultCount: this.faultCount,
       tokensSavedTotal: this.tokensSavedTotal,
       horizonSamples: this.horizon.samples,
+      cacheDebtTokens: this.debt.outstanding,
       pinnedArtifacts: this.getPinnedArtifacts(),
     };
   }
@@ -607,6 +627,7 @@ export class VirtualContextEngine {
       cacheDebt: this.debt.snapshot(),
       requestsSinceFlush: this.requestsSinceFlush,
       userMessageCount: this.userMessageCount,
+      userMessageCountKnown: this.userMessageCountKnown,
     };
   }
 
@@ -642,9 +663,11 @@ export class VirtualContextEngine {
     if (typeof latest.requestsSinceFlush === "number") {
       this.requestsSinceFlush = latest.requestsSinceFlush;
     }
-    if (typeof latest.userMessageCount === "number") {
-      this.userMessageCount = latest.userMessageCount;
-    }
+    this.userMessageCount =
+      typeof latest.userMessageCount === "number" ? latest.userMessageCount : 0;
+    this.userMessageCountKnown =
+      typeof latest.userMessageCount === "number" &&
+      (latest.userMessageCountKnown ?? latest.userMessageCount > 0);
     return true;
   }
 
@@ -737,12 +760,21 @@ export class VirtualContextEngine {
   }
 
   /** A new user message is a task boundary: vmem does not read plan steps. */
-  private observeRequest(messages: readonly { role: string }[]): void {
-    const users = messages.filter((m) => m.role === "user").length;
-    const boundary = users > this.userMessageCount && this.userMessageCount > 0;
+  private observeRequest(
+    messages: readonly { role: string }[],
+    runtimeInfo?: RuntimeContextInfo,
+  ): boolean {
+    const users =
+      runtimeInfo?.sessionUserMessageCount ?? messages.filter((m) => m.role === "user").length;
+    const boundary =
+      this.userMessageCountKnown &&
+      users > this.userMessageCount &&
+      (this.userMessageCount > 0 || this.flushCount > 0);
     this.userMessageCount = users;
+    this.userMessageCountKnown = true;
     this.horizon.observeRequest(boundary);
     this.requestsSinceFlush += 1;
+    return boundary;
   }
 
   /** Measured horizon when there is one; the first fold gets a wider berth (no cache debt yet). */

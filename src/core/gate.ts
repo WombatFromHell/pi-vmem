@@ -22,6 +22,7 @@ export const DEFAULT_ENGINE_SETTINGS: Omit<EngineConfig, "sessionId" | "storageR
   mode: "auto",
   enableHsaEmptyWrap: true,
   maxReadRefBytes: 32_768,
+  stableGeneration: true,
 };
 
 const LOCAL_PROVIDER_NAMES = new Set([
