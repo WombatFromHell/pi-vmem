@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { VirtualContextStore } from "../src/core/store.ts";
 import piVmemExtension, {
@@ -35,7 +35,9 @@ interface MockHarnessOptions {
   provider?: string;
   baseUrl?: string;
   cost?: { input: number; cacheRead: number; cacheWrite: number };
-  branchEntries?: Array<{ type: string; customType?: string; data?: unknown }>;
+  branchEntries?: Array<Record<string, unknown>>;
+  sessionFile?: string | undefined;
+  leafId?: string | null;
   projectionMessages?: Array<Record<string, unknown>>;
   activeTools?: string[];
   /** Entry types whose appendEntry throws, to prove the journal fails open. */
@@ -106,6 +108,12 @@ function createMockHarness(options: MockHarnessOptions) {
       buildSessionProjection() {
         return { messages: projectionMessages };
       },
+      getSessionFile() {
+        return options.sessionFile;
+      },
+      getLeafId() {
+        return options.leafId;
+      },
     },
     ui: {
       setStatus(key: string, text: string) {
@@ -139,7 +147,7 @@ function createMockHarness(options: MockHarnessOptions) {
     setSessionId(id: string) {
       currentSessionId = id;
     },
-    setBranchEntries(entries: Array<{ type: string; customType?: string; data?: unknown }>) {
+    setBranchEntries(entries: Array<Record<string, unknown>>) {
       branchEntries = entries;
     },
     setProjectionMessages(msgs: Array<Record<string, unknown>>) {
@@ -1316,5 +1324,125 @@ describe("review regression: compaction boundaries", () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+
+
+describe("vmem_recall tool", () => {
+  let dir: string;
+  let fileSeq = 0;
+
+  function writeSession(lines: string[]): string {
+    const file = path.join(dir, `recall-session-${fileSeq++}.jsonl`);
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ type: "session", id: "s1", timestamp: "2025-01-01T00:00:00.000Z", cwd: dir }),
+        ...lines,
+      ].join("\n") + "\n",
+    );
+    return file;
+  }
+
+  const userEntry = (id: string, parentId: string | null, text: string) =>
+    JSON.stringify({
+      type: "message",
+      id,
+      parentId,
+      timestamp: "2025-01-01T00:00:00.000Z",
+      message: { role: "user", content: text },
+    });
+
+  const assistantEntry = (id: string, parentId: string | null, text: string) =>
+    JSON.stringify({
+      type: "message",
+      id,
+      parentId,
+      timestamp: "2025-01-01T00:00:00.000Z",
+      message: { role: "assistant", content: [{ type: "text", text }] },
+    });
+
+  before(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "vmem-recall-tool-"));
+  });
+
+  after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function harnessWithSession(sessionFile?: string, leafId?: string | null) {
+    return createMockHarness({ cwd: dir, sessionId: "s1", hasUI: false, sessionFile, leafId });
+  }
+
+  it("searches the session file and returns ranked #N hits", async () => {
+    const file = writeSession([
+      userEntry("e1", null, "alpha NEEDLE_ONE"),
+      assistantEntry("e2", "e1", "beta NEEDLE_TWO"),
+      userEntry("e3", "e2", "gamma NEEDLE_THREE"),
+    ]);
+    const h = harnessWithSession(file);
+    const result = await h.callTool("vmem_recall", { query: "NEEDLE_TWO" });
+    assert.notEqual(result.isError, true);
+    const text = result.content[0]!.text as string;
+    assert.ok(text.includes("#2"), text);
+    assert.ok(text.includes("beta NEEDLE_TWO"), text);
+    assert.equal((result.details as { totalHits: number }).totalHits, 1);
+  });
+
+  it("uses the current leaf after branch navigation without appending", async () => {
+    const file = writeSession([
+      userEntry("e1", null, "ROOT_SHARED"),
+      userEntry("e2", "e1", "BETA_BRANCH"),
+      userEntry("e3", "e2", "GAMMA_BRANCH"),
+      userEntry("e4", "e1", "DELTA_BRANCH"),
+    ]);
+    const beta = await harnessWithSession(file, "e2").callTool("vmem_recall", { query: "BETA_BRANCH" });
+    assert.equal((beta.details as { totalHits: number }).totalHits, 1);
+    const otherBranch = harnessWithSession(file, "e4");
+    const missing = await otherBranch.callTool("vmem_recall", { query: "BETA_BRANCH" });
+    assert.equal((missing.details as { totalHits: number }).totalHits, 0);
+    const expanded = await otherBranch.callTool("vmem_recall", { expand: [2] });
+    assert.ok((expanded.content[0]!.text as string).includes("DELTA_BRANCH"));
+  });
+
+  it("expands rows to full text, including multiple rows in one call", async () => {
+    const file = writeSession([
+      userEntry("e1", null, "alpha NEEDLE_ONE"),
+      assistantEntry("e2", "e1", "beta NEEDLE_TWO"),
+      userEntry("e3", "e2", "gamma NEEDLE_THREE"),
+    ]);
+    const h = harnessWithSession(file);
+    const result = await h.callTool("vmem_recall", { expand: [1, 3] });
+    assert.notEqual(result.isError, true);
+    const text = result.content[0]!.text as string;
+    assert.ok(text.includes("#1") && text.includes("alpha NEEDLE_ONE"), text);
+    assert.ok(text.includes("#3") && text.includes("gamma NEEDLE_THREE"), text);
+  });
+
+  it("rejects query+expand together and rejects an empty call", async () => {
+    const file = writeSession([userEntry("e1", null, "alpha")]);
+    const h = harnessWithSession(file);
+    const both = await h.callTool("vmem_recall", { query: "alpha", expand: [1] });
+    assert.equal(both.isError, true);
+    assert.ok((both.content[0]!.text as string).includes("either"), both.content[0]!.text);
+    const neither = await h.callTool("vmem_recall", {});
+    assert.equal(neither.isError, true);
+  });
+
+  it("reports honestly when there is no session file", async () => {
+    const h = harnessWithSession(undefined);
+    const result = await h.callTool("vmem_recall", { query: "alpha" });
+    assert.equal(result.isError, true);
+    assert.ok((result.content[0]!.text as string).toLowerCase().includes("session file"));
+  });
+
+  it("reports unknown row numbers honestly", async () => {
+    const file = writeSession([userEntry("e1", null, "only row")]);
+    const h = harnessWithSession(file);
+    const result = await h.callTool("vmem_recall", { expand: [99] });
+    const text = result.content[0]!.text as string;
+    assert.ok(text.includes("not found"), text);
+    assert.equal((result.details as { totalRows: number }).totalRows, 1);
   });
 });

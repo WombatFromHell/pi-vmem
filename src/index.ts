@@ -29,6 +29,7 @@ import {
 } from "./core/index.ts";
 import { buildDeterministicSummary, summaryBudgetChars } from "./core/compaction-summary.ts";
 import { calibrateCharsPerToken, estimateMessageContentChars } from "./core/token-estimate.ts";
+import { recallExpand, recallSearch } from "./core/recall.ts";
 
 const CHECKPOINT_ENTRY_TYPE = "vmem-checkpoint";
 // shortcut: sessions written before the vctx -> vmem rename carry the old customType; still read
@@ -55,6 +56,28 @@ const ReadRefParams = Type.Object({
       minimum: 1,
       description: "Optional 1-indexed inclusive ending line number.",
     }),
+  ),
+});
+
+
+const RecallParams = Type.Object({
+  query: Type.Optional(
+    Type.String({
+      description:
+        "OR search terms over the session's recallable rows (active lineage). Use either query or expand, not both.",
+    }),
+  ),
+  expand: Type.Optional(
+    Type.Array(Type.Integer({ minimum: 1 }), {
+      maxItems: 5,
+      description: "Row numbers (#N from a previous search) to expand to full text. Max 5 rows per call.",
+    }),
+  ),
+  startLine: Type.Optional(
+    Type.Integer({ minimum: 1, description: "Optional 1-indexed starting line within each expanded row." }),
+  ),
+  endLine: Type.Optional(
+    Type.Integer({ minimum: 1, description: "Optional 1-indexed ending line within each expanded row." }),
   ),
 });
 
@@ -659,6 +682,84 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
           nextStartLine: paged.nextStartLine,
         },
         isError: !paged.found,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "vmem_recall",
+    label: "Recall Session",
+    description:
+      "Deterministic search of this session's history (active lineage), including content folded or compacted out of context. query: OR terms -> ranked #N hits with snippets. expand:[#N,...]: full row text (max 5 rows). Use either query or expand.",
+    promptSnippet: "Search session history with query terms, or expand rows by #N with expand:[N].",
+    parameters: RecallParams,
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+    },
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const query = typeof params.query === "string" ? params.query.trim() : "";
+      const expand = Array.isArray(params.expand) ? (params.expand as number[]) : [];
+      const fail = (text: string) => ({
+        content: [{ type: "text" as const, text }],
+        details: { action: "error" },
+        isError: true,
+      });
+      if ((query.length > 0) === (expand.length > 0)) {
+        return fail("Use either query or expand, not both, and provide exactly one.");
+      }
+      const sessionFile = ctx.sessionManager.getSessionFile();
+      if (!sessionFile) {
+        return fail("No session file is available for this session; recall is unavailable.");
+      }
+      const skipCustomTypes = vmemConfig().skipCustomTypes;
+      if (query.length > 0) {
+        const result = await recallSearch(sessionFile, { query, skipCustomTypes, leafId: ctx.sessionManager.getLeafId() });
+        const lines = [
+          `Recall search over the session file (${result.totalRows} recallable rows, active lineage).`,
+        ];
+        if (result.note) lines.push(result.note);
+        for (const hit of result.hits) {
+          lines.push(
+            `#${hit.n} ${hit.role}${hit.toolName ? ` ${hit.toolName}` : ""} (score ${hit.score}): ${hit.snippet}`,
+          );
+        }
+        if (result.totalHits === 0) {
+          lines.push("No rows matched; refine the query or expand a row by #N.");
+        } else if (result.hitsCapped) {
+          lines.push(`Showing ${result.hits.length} of ${result.totalHits} matches; refine the query to narrow.`);
+        }
+        lines.push("Expand full text with expand:[#N].");
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: {
+            action: "search",
+            query,
+            totalHits: result.totalHits,
+            hitsCapped: result.hitsCapped,
+            totalRows: result.totalRows,
+            hits: result.hits.map((h) => ({ n: h.n, role: h.role, score: h.score })),
+          },
+        };
+      }
+      const parts: string[] = [];
+      const rows: Array<Record<string, unknown>> = [];
+      let totalRows = 0;
+      for (const n of expand) {
+        const r = await recallExpand(sessionFile, n, {
+          leafId: ctx.sessionManager.getLeafId(),
+          maxBytes: vmemConfig().maxReadRefBytes,
+          startLine: typeof params.startLine === "number" ? params.startLine : undefined,
+          endLine: typeof params.endLine === "number" ? params.endLine : undefined,
+          skipCustomTypes,
+        });
+        totalRows = r.totalRows;
+        parts.push(r.text);
+        rows.push({ n: r.n, found: r.found, truncated: r.truncated, startLine: r.startLine, endLine: r.endLine });
+      }
+      return {
+        content: [{ type: "text", text: parts.join("\n\n") }],
+        details: { action: "expand", totalRows, rows },
       };
     },
   });

@@ -74,3 +74,11 @@ node bench/tier1-replay.ts --sessions ~/.pi/agent/sessions --limit 6 --min-turns
 # Tier 2: live paired compaction gauntlet (auto-detects model contextWindow)
 node bench/tier2-live-ab.ts --provider commandcode --model z-ai/glm-5.3-flash --thinking low --task compaction-gauntlet --runs 1 --context-budget 40000 --keep-recent 10000
 ```
+
+## 6. Recall A/B: Active-Lineage and Ranking Ablation
+
+Run `pnpm run bench:recall` for the deterministic offline benchmark in `bench/recall-ab.ts`. It uses three fixtures and five timing runs per arm/case, with separate legacy/current files and no model calls.
+
+Measured result: **improved** for exact retrieval/ranking correctness. The current arm passed **3/3** cases versus **1/3** for the benchmark-only reconstructed legacy ablation: exact-case pass-rate delta **+66.7 pp**, top-hit correctness delta **+75.0 pp**, and expansion correctness delta **+25.0 pp**. Median latency was **0.059 ms** current versus **0.060 ms** legacy; p95 was **0.531 ms** versus **0.896 ms**, with **2** rows indexed. These tiny synthetic timings are not a general performance claim or evidence of live LLM task success.
+
+Generated reports: [Markdown](results/recall-ab-report.md) and [JSON](results/recall-ab-report.json). `bench/results/` is ignored; regenerate both with the command above.

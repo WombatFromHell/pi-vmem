@@ -40,7 +40,8 @@
     "dev": "tsc --watch --noEmit",
     "bench:tier1": "node bench/tier1-replay.ts",
     "bench:tier2": "node bench/tier2-live-ab.ts",
-    "bench:compaction": "node bench/compaction-live.ts"
+    "bench:compaction": "node bench/compaction-live.ts",
+    "bench:recall": "node bench/recall-ab.ts"
   },
   "engines": {
     "node": ">=22.19.0"
