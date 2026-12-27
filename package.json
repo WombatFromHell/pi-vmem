@@ -1,6 +1,6 @@
 {
   "name": "pi-vmem",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "packageManager": "pnpm@12.15.0",
   "license": "MIT",
   "description": "Cache-safe Virtual Context Engine for @earendil-works/pi-coding-agent with standalone Pi-agnostic core.",
