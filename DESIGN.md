@@ -34,6 +34,7 @@ graph BT
     METER["meter.ts<br/>own-cache LCP + JSONL telemetry"]
     CONFIG["config.ts<br/>file + env resolution"]
     TEK["token-estimate.ts<br/>chars/token calibration"]
+    RECALL["recall.ts<br/>raw JSONL active-lineage search/expand"]
   end
 
   IDX --> TYPES
@@ -41,6 +42,8 @@ graph BT
   IDX --> ENGINE
   IDX --> SUM
   IDX --> TEK
+  IDX --> RECALL
+  RECALL --> STORE
 
   ENGINE --> GATE
   ENGINE --> STORE
@@ -115,11 +118,14 @@ flowchart TD
   F -- yes --> Z
   F -- no --> G{"debt outstanding and<br/>expectedSavings < debt?"}
   G -- yes --> Z
-  G -- no --> H["fold: write refs atomically,<br/>replace with handles, pin nothing"]
+  G -- no --> SG{"after first fold and<br/>no new user message?"}
+  SG -- yes --> Z
+  SG -- no --> H["fold: write refs atomically,<br/>replace with handles, pin nothing"]
   H --> I["accrue debt from the rewrite,<br/>reset cooldown, append journal + checkpoint"]
 
   J["atForcedCeiling (hard ceiling or 0.95 bypass)"] -.overrides.-> F
   J -.overrides.-> G
+J -.overrides.-> SG
   K["forceBatchFold / emergency compaction"] -.never gated.-> H
 ```
 
@@ -134,8 +140,9 @@ hot window, and any artifact whose key is pinned.
 | `local` | `coldFraction >= localHighWaterRatio` | fixed KV cache, no price signal                                                                        |
 
 Both bypass their own threshold at `0.95` of the effective window. `c` and `w` are derived from
-`model.cost`; the effective window is `model.contextWindow - compaction.reserveTokens` plus
-tool-definition tokens, which the provider bills but the system prompt does not carry.
+`model.cost` and may be overridden at runtime by `cachePriceRatio` and `cacheWriteMultiplier`; the effective
+window is `model.contextWindow - compaction.reserveTokens` plus tool-definition tokens, which the provider
+bills but the system prompt does not carry.
 
 ### Cadence: horizon, cooldown, debt
 
@@ -156,6 +163,13 @@ flowchart LR
 The horizon replaces a guessed constant: after two boundaries the engine knows how long tasks
 actually run. Before the first fold there is no cache debt, so `firstCompactionRequestScale` widens
 the horizon and lets the session bank savings early.
+
+After the first fold, `stableGeneration` suppresses further economic folds until a new user message;
+the decision exposes `suppressedBy: "generation"`. The adapter counts users in Pi's raw active-session
+branch so compaction cannot hide a boundary; core callers retain the projected-message fallback.
+Forced folds also observe supplied messages and reset cooldown. Hard/local ceiling and 0.95 imminent-overflow
+bypasses still fold; the benchmark's `naive-rolling` arm explicitly disables this policy. The debt ledger
+uses the same resolved read ratio as the gate.
 
 ## 5. Compaction
 
@@ -225,29 +239,63 @@ The full list is in [AGENTS.md](./AGENTS.md); these are the ones the code is sha
    historical `[Paged out #obs_XXX]` handles stay frozen.
 3. **The system prompt is never rewritten per turn.** The L2 manifest lives in engine state.
 4. **Exemptions are absolute.** Errors, non-L3 messages and the hot window never fold.
-5. **The core is Pi-agnostic.** `src/core/*` has zero `@earendil-works/*` imports (nothing tests
-   this yet — `graft`/`grep` it before adding one).
+5. **The core is Pi-agnostic.** `src/core/*` has zero `@earendil-works/*` imports;
+   `engine.test.ts` checks this explicitly.
 6. **Compaction cancels only on Pi's measured count**, and `manual`/retry never cancel.
 7. **Billed tokens include tool definitions**, which the system prompt does not carry.
 8. **Cadence is measured**, not guessed: horizon, cooldown, debt.
-9. **No model call outside the foreground turn.** `test/no-model-calls.test.ts` fails the build.
+9. **No model call outside the foreground turn.** `test/no-model-calls.test.ts` rejects model-invoking tokens in `src/`.
 
 ## 8. Testing
 
-`pnpm test` runs `node --test test/*.test.ts` (99 tests). What each layer proves:
+`pnpm test` runs `node --test test/*.test.ts` (140 tests). What each layer proves:
 
-| test                         | proves                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------- |
-| `gate.test.ts`               | break-even and high-water thresholds, provider detection, estimator bounds |
-| `engine.test.ts`             | prefix invariance, folding, pinning, cooldown, debt, checkpoint round-trip |
-| `horizon.test.ts`            | small-sample scaling, stddev discount, window cap                          |
-| `debt.test.ts`               | accrual, repayment, non-negativity, restart                                |
-| `compaction-summary.test.ts` | section order, drop ladder, determinism                                    |
-| `rank.test.ts`               | block scoring and budget selection                                         |
-| `store.test.ts`              | atomic writes, symlink defence, pagination                                 |
-| `config.test.ts`             | env > file > default precedence                                            |
-| `no-model-calls.test.ts`     | no off-turn model call anywhere in the tree                                |
-| `extension.test.ts`          | the Pi adapter's hook wiring                                               |
+| test                         | proves                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `gate.test.ts`               | break-even and high-water thresholds, provider detection, estimator bounds                          |
+| `engine.test.ts`             | prefix invariance, stable-generation folds, folding, pinning, cooldown, debt, checkpoint round-trip |
+| `horizon.test.ts`            | small-sample scaling, stddev discount, window cap                                                   |
+| `debt.test.ts`               | accrual, repayment, non-negativity, restart                                                         |
+| `compaction-summary.test.ts` | section order, drop ladder, determinism                                                             |
+| `rank.test.ts`               | block scoring and budget selection                                                                  |
+| `store.test.ts`              | atomic writes, symlink defence, pagination                                                          |
+| `config.test.ts`             | env > file > default precedence                                                                     |
+| `no-model-calls.test.ts`     | no off-turn model call anywhere in the tree                                                         |
+| `extension.test.ts`          | the Pi adapter's hook wiring                                                                        |
+| `recall.test.ts`             | active-lineage indexing, distinct-term ranking, snippets, expansion, malformed input                |
+| `recall-ab.test.ts`          | legacy/current A/B fixtures and report self-check                                                   |
 
-Benchmarks: `pnpm run bench:tier1` replays recorded sessions offline; `bench/tier2-live-ab.ts` runs
-paired live A/B against vanilla Pi.
+Benchmarks: `pnpm run bench:tier1` replays recorded sessions offline; `pnpm run bench:recall` runs the
+deterministic active-lineage/ranking A/B; `bench/tier2-live-ab.ts` runs paired live A/B against vanilla Pi.
+See [bench/BENCHMARK.md](bench/BENCHMARK.md) for recorded results and limitations. The Tier 1 report predates
+stable generations, and Tier 1/Tier 2 were not rerun for this documentation update; treat those scorecards as historical.
+
+## 9. Recall (deterministic session search)
+
+`vmem_recall` searches the raw session JSONL — the archive that folding leaves untouched —
+so it covers folded, unfolded and compaction-dropped content uniformly. It is pure string
+work: no model calls (invariant 9), no history mutation (invariants 1-3), results returned
+at the tail as an ordinary tool result. Pi's current leaf is passed to search and expand, and is
+part of cache invalidation, so branch navigation without an append selects the right ancestry;
+sibling branches are excluded. Query terms are deduplicated before scoring and snippets.
+`skipCustomTypes` is honored; plain custom entries (journal, usage, compaction) are never rows.
+Malformed or mid-write lines fail open. Expand reuses
+`sliceTextLines` with `maxReadRefBytes`; hits are capped at 10 with an honest `totalHits`.
+The standing cost is tool-definition tokens billed per request (invariant 7); the description
+is kept lean and the meter logs the cost.
+
+The current adapter is Pi-specific: `src/index.ts` passes Pi's `getLeafId()` into the core recall APIs.
+DSH v0.3.0+ portability is a later evaluation; inspect its actual session-manager API and JSONL schema before
+adapting it, and do not assume compatibility.
+
+### Rejected: a write-time observer between folds
+
+A SoL-Pi ObservationPack-style observer (archive every large tool result at write time,
+swap in a placeholder after N sends) was considered and rejected. The session file already
+archives everything and `read_ref` covers folded payloads, so the observer is redundant.
+Its unconditional per-request projection rewrite is the cache-destroying pattern documented
+in Claude Code issue #94177 and would fight invariant 1 (prefix invariance between
+flushes). Its only novel piece — a write-time ledger for gate prediction — is marginal:
+`analyzeColdCandidates` computes reclaim on demand and `vmem-journal`/`metrics.jsonl`
+already exist. Deferred recall features (regex, paging, touched mode, branch scope, `#N`
+refs in summaries) carry explicit upgrade criteria in `.pi/PLAN-recall.md`.

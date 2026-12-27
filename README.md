@@ -5,7 +5,8 @@ A cache-safe Virtual Context Engine for `@earendil-works/pi-coding-agent`. The c
 
 pi-vmem treats the context window like an OS virtual-memory hierarchy governed by KV-prefix-cache
 economics. Cold tool output is paged out behind compact handles when — and only when — the cache
-math says the recompute pays for itself, and compaction is deterministic: no model call, ever.
+math says the recompute pays for itself. Folding and vmem's summary are deterministic; Pi's own
+summarizer remains available for delegate mode or when vmem cannot build a summary.
 
 Architecture, algorithms and the invariants that hold the design together live in
 **[DESIGN.md](./DESIGN.md)**.
@@ -22,12 +23,18 @@ Architecture, algorithms and the invariants that hold the design together live i
 - **Measured cadence.** The request horizon is learned from observed intervals between task
   boundaries, a cooldown stops two turns folding back to back, and cache debt from the last fold has
   to be repaid before the next one.
+- **Stable generations.** After the first fold, economic rewrites wait for a new user message;
+  hard/local ceiling and emergency folds remain safety overrides. Raw active-session user counts
+  preserve boundaries when Pi compaction removes old messages from the projection.
 - **Lossless paging.** Folded payloads are written atomically (`O_EXCL`, `0600` inside a `0700`
   symlink-checked directory). `read_ref(id)` returns content at the conversation tail — historical
   turns stay frozen — and pins the artifact so the working set does not thrash.
+- **Deterministic recall.** `vmem_recall` searches the raw session JSONL (active lineage)
+  for content folded or compacted out of context; `expand: [N, ...]` returns full row text.
+  No model calls, no history mutation.
 - **Deterministic compaction.** When folding cannot clear the ceiling, vmem builds a structured
   summary from ranked blocks and Pi's own measured token count. `manual` and retry reasons get the
-  same treatment; Pi's LLM summarizer is only used if vmem genuinely cannot build a summary.
+  same treatment; Pi's LLM summarizer is used for `delegate` mode or when vmem cannot build a summary.
 - **Own-cache metering.** Per-turn LCP hit rate against the session's own prior payloads, logged to
   `.pi/vmem/<sessionId>/metrics.jsonl`, plus a `vmem-journal` entry per fold and compaction decision.
 - **Turn-1 hygiene (HSA).** Silent empty outputs from non-error search tools become explicit
@@ -83,18 +90,28 @@ In `auto` mode, local providers (`llama.cpp`, `ollama`, `vllm`, `sglang`, `lmstu
 **Tool `read_ref({ id, startLine?, endLine? })`** — page a folded payload back in and pin it.
 `id: "manifest"` reads the L2 event ledger.
 
+**Tool `vmem_recall({ query?, expand?, startLine?, endLine? })`** — deterministic search of
+session history (Pi's current leaf's active lineage), including folded/compacted content. Use exactly one of
+`query` or `expand`. `query` is OR terms -> ranked `#N` hits with snippets (repeated terms count once).
+`expand` is an array of row numbers (maximum 5), e.g. `expand: [2, 4]`; `startLine`/`endLine` limit
+the returned rows and the result is byte-capped.
+
 **`/vmem`** — `status` (gate mode, effective window, pricing, hit rate, flush/fault counts, pins),
 `manifest`, `flush` (immediate batch fold), `pins`, `unpin <artifactKey>`.
 
 ## Benchmarks
 
-See [bench/BENCHMARK.md](bench/BENCHMARK.md) for the verified scorecards.
+See [bench/BENCHMARK.md](bench/BENCHMARK.md) for recorded scorecards. **Caveat:** the Tier 1 report predates
+stable generations, and the Tier 1, Tier 2, and live-trace numbers below were not rerun for this documentation
+update; treat them as historical.
 
 - **Tier 1** (6 real 190-326 turn Pi sessions, offline replay): `-38.4%` to `-39.5%` billed tokens
   vs. vanilla at `c=0.10`, `97.4%-99.1%` warm cache hit rate, `1-3` flushes per session.
 - **Tier 2** (40k-capped paired compaction gauntlet, 3 models, 2 providers, zero overrides):
   `0` LLM compactions (`0.0s`) vs. vanilla's `5` (`74.0s` stalled); `-45%` wall time on
   `deepseek-v4.1-flash`, `-43%` on `glm-5.3-flash`, parity on `gpt-6.3-astra`.
+- **Recall A/B** (`pnpm run bench:recall`): current **3/3** cases versus **1/3** for the
+  benchmark-only legacy ablation; see [the recall report](bench/BENCHMARK.md#6-recall-ab-active-lineage-and-ranking-ablation) for deltas and limitations.
 - **Live trace** (152-turn session, `272k` window, defaults): passive for 128 turns, then one atomic
   flush folding 80 cold results, dropping provider input from `254,493` to `77,243` tokens (`-69.6%`)
   with `0` LLM compactions and `0` page faults.
@@ -109,6 +126,7 @@ pnpm run format       # prettier --write over all markdown
 pnpm test             # node --test test/*.test.ts
 pnpm run build        # JS + .d.ts into dist/
 pnpm run bench:tier1  # offline own-cache economics replay
+pnpm run bench:recall  # deterministic offline recall A/B
 ```
 
 ## Research foundation
@@ -123,8 +141,8 @@ This is a fork of **pi-vmem**, the cache-safe virtual context engine it began as
 other projects shaped what it folds in:
 
 - **[pi-vcc](https://github.com/sting8k/pi-vcc)** (MIT) — the deterministic, no-LLM compaction. `rank.ts`
-  and `token-estimate.ts` are ported from it, and `skipCustomTypes` plus the ranked-brief summary shape
-  follow its measurements.
+  and `token-estimate.ts` are ported from it; `recall.ts` borrows its small ranked-search/expand
+  approach. `skipCustomTypes` plus the ranked-brief summary shape follow its measurements.
 - **[SoL-Pi](https://github.com/NVlabs/SoL-Pi)** (NVIDIA, MIT) — `estimateRequestHorizon` in
   `src/core/horizon.ts` is ported, which is where the measured fold cadence and its cooldown come from.
 
