@@ -21,7 +21,11 @@ type RegisteredTool = {
     signal: unknown,
     onUpdate: unknown,
     ctx: ExtensionContext,
-  ) => Promise<{ content: Array<{ type: string; text: string }>; details: Record<string, unknown>; isError?: boolean }>;
+  ) => Promise<{
+    content: Array<{ type: string; text: string }>;
+    details: Record<string, unknown>;
+    isError?: boolean;
+  }>;
 };
 type RegisteredCommand = {
   handler: (args: string, ctx: ExtensionContext) => Promise<void>;
@@ -61,7 +65,8 @@ function createMockHarness(options: MockHarnessOptions) {
       handlers.set(event, handler);
     },
     appendEntry(customType: string, data: unknown) {
-      if (options.failAppends?.includes(customType)) throw new Error(`simulated append failure: ${customType}`);
+      if (options.failAppends?.includes(customType))
+        throw new Error(`simulated append failure: ${customType}`);
       appendedEntries.push({ customType, data });
     },
     getSettings() {
@@ -262,9 +267,16 @@ describe("automatic flush notifications and context_with_system", () => {
       const firstProjection = harness.emit("context_with_system", { messages }) as
         | { messages: unknown[] }
         | undefined;
-      assert.ok(firstProjection, "expected context_with_system projection to modify messages on flush");
+      assert.ok(
+        firstProjection,
+        "expected context_with_system projection to modify messages on flush",
+      );
       assert.equal(firstProjection.messages[0], messages[0], "leading system message preserved");
-      assert.equal(firstProjection.messages[6], midSystem, "mid-conversation system message preserved");
+      assert.equal(
+        firstProjection.messages[6],
+        midSystem,
+        "mid-conversation system message preserved",
+      );
       assert.equal(harness.notifications.length, 1);
       assert.equal(harness.notifications[0]!.level, "info");
       assert.match(
@@ -353,7 +365,12 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
   it("returns a deterministic compaction when folding cannot clear the ceiling", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-det-compact-"));
     try {
-      const harness = createMockHarness({ cwd: tempDir, sessionId: "det-compact", hasUI: false, contextWindow: 40_000 });
+      const harness = createMockHarness({
+        cwd: tempDir,
+        sessionId: "det-compact",
+        hasUI: false,
+        contextWindow: 40_000,
+      });
       const preparation = {
         firstKeptEntryId: "entry-keep-1",
         messagesToSummarize: [
@@ -385,7 +402,11 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       // delegate mode reproduces Pi's own compaction byte-for-byte
       withEnv({ VMEM_COMPACTION: "delegate" }, () => {
         assert.equal(
-          harness.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation }),
+          harness.emit("session_before_compact", {
+            reason: "threshold",
+            willRetry: false,
+            preparation,
+          }),
           undefined,
         );
       });
@@ -427,8 +448,15 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       };
       for (const reason of ["manual", "threshold", "overflow"] as const) {
         for (const willRetry of [false, true]) {
-          const res = harness.emit("session_before_compact", { reason, willRetry, preparation: prep }) as
-            | { cancel?: boolean; compaction?: { firstKeptEntryId: string; details?: { compactor: string } } }
+          const res = harness.emit("session_before_compact", {
+            reason,
+            willRetry,
+            preparation: prep,
+          }) as
+            | {
+                cancel?: boolean;
+                compaction?: { firstKeptEntryId: string; details?: { compactor: string } };
+              }
             | undefined;
           assert.equal(res?.cancel, undefined, `${reason}/retry=${willRetry} must not cancel`);
           assert.equal(
@@ -436,7 +464,11 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
             "entry-keep",
             `${reason}/retry=${willRetry} must use Pi's own cut`,
           );
-          assert.equal(res?.compaction?.details?.compactor, "pi-vmem", `${reason} must be deterministic`);
+          assert.equal(
+            res?.compaction?.details?.compactor,
+            "pi-vmem",
+            `${reason} must be deterministic`,
+          );
         }
       }
       // No preparation at all -> nothing to summarize, fall through to Pi.
@@ -474,7 +506,11 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
           turnPrefixMessages: [],
           isSplitTurn: false,
           tokensBefore: 120_000,
-          fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+          fileOps: {
+            read: new Set<string>(),
+            written: new Set<string>(),
+            edited: new Set<string>(),
+          },
           settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
         },
       }) as { cancel?: boolean; compaction?: { firstKeptEntryId: string } } | undefined;
@@ -532,9 +568,21 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
         { role: "system", content: "Leading system prompt" },
         { role: "user", content: [{ type: "text", text: "Keep going" }] },
         { role: "assistant", content: [{ type: "text", text: "Reading" }] },
-        { role: "toolResult", toolCallId: "tc_a1", toolName: "read", content: freshContent, isError: false },
+        {
+          role: "toolResult",
+          toolCallId: "tc_a1",
+          toolName: "read",
+          content: freshContent,
+          isError: false,
+        },
         { role: "assistant", content: [{ type: "text", text: "Reading" }] },
-        { role: "toolResult", toolCallId: "tc_a2", toolName: "read", content: freshContent, isError: false },
+        {
+          role: "toolResult",
+          toolCallId: "tc_a2",
+          toolName: "read",
+          content: freshContent,
+          isError: false,
+        },
         ...tail,
       ]);
       // Pi is over the line (threshold 40_000) and the cold batch cannot clear it:
@@ -591,7 +639,6 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
     }
   });
 
-
   it("rehydrates safely across session_start/session_tree, ignores foreign checkpoints, and prunes expired sessions", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "pi-vmem-ext-rehydrate-"));
     try {
@@ -626,9 +673,7 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
         sessionId: "sess-main",
         hasUI: true,
         contextWindow: 40_000,
-        branchEntries: [
-          { type: "custom", customType: "vmem-checkpoint", data: foreignCheckpoint },
-        ],
+        branchEntries: [{ type: "custom", customType: "vmem-checkpoint", data: foreignCheckpoint }],
       });
 
       harness.emit("session_start", {});
@@ -686,7 +731,10 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
         | { messages: Array<{ toolCallId?: string; content?: Array<{ text: string }> }> }
         | undefined;
       assert.ok(projected);
-      assert.match(projected.messages.find((m) => m.toolCallId === "tc_1")!.content![0]!.text, /^\[Paged out #obs_002 \|/);
+      assert.match(
+        projected.messages.find((m) => m.toolCallId === "tc_1")!.content![0]!.text,
+        /^\[Paged out #obs_002 \|/,
+      );
       assert.equal(store.readRef("obs_001").text, "pre-rename payload");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -736,7 +784,10 @@ describe("extension integration hooks (read_ref, compaction, rehydration, calibr
       const projected = harness.emit("context_with_system", { messages: turn2.messages }) as
         | { messages: unknown[] }
         | undefined;
-      assert.ok(projected, "local high-water flush must not be delayed by bloated JSON payload calibration");
+      assert.ok(
+        projected,
+        "local high-water flush must not be delayed by bloated JSON payload calibration",
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -940,7 +991,9 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
       assert.equal(first, undefined);
       assert.equal(second, undefined);
 
-      const warnings = harness.notifications.filter((n) => /without shrinking the context/i.test(n.message));
+      const warnings = harness.notifications.filter((n) =>
+        /without shrinking the context/i.test(n.message),
+      );
       assert.equal(
         warnings.length,
         1,
@@ -961,7 +1014,8 @@ describe("local-model prompt-boundary budget (radiance truncation flow)", () => 
         });
       }
       assert.equal(
-        harness.notifications.filter((n) => /without shrinking the context/i.test(n.message)).length,
+        harness.notifications.filter((n) => /without shrinking the context/i.test(n.message))
+          .length,
         2,
         "a new stall episode after progress must warn again",
       );
@@ -1012,7 +1066,11 @@ describe("economics survive a restart", () => {
       ],
     });
     h.emit("session_start", {});
-    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: preparation(100_000) });
+    h.emit("session_before_compact", {
+      reason: "threshold",
+      willRetry: false,
+      preparation: preparation(100_000),
+    });
     return stallNotice(h);
   };
 
@@ -1035,13 +1093,25 @@ describe("economics survive a restart", () => {
       sessionId: "s-fresh",
       hasUI: true,
       branchEntries: [
-        { type: "custom", customType: "vmem-checkpoint", data: { ...baseCheckpoint, sessionId: "s-fresh" } },
+        {
+          type: "custom",
+          customType: "vmem-checkpoint",
+          data: { ...baseCheckpoint, sessionId: "s-fresh" },
+        },
       ],
     });
     h.emit("session_start", {});
-    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: preparation(100_000) });
+    h.emit("session_before_compact", {
+      reason: "threshold",
+      willRetry: false,
+      preparation: preparation(100_000),
+    });
     assert.equal(stallNotice(h), undefined, "first pass-through only records the baseline");
-    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: preparation(100_000) });
+    h.emit("session_before_compact", {
+      reason: "threshold",
+      willRetry: false,
+      preparation: preparation(100_000),
+    });
     assert.match(stallNotice(h) ?? "", /ran 2 times/);
   });
 
@@ -1081,7 +1151,11 @@ describe("decision journal", () => {
       hasUI: true,
     });
     h.emit("session_start", {});
-    h.emit("session_before_compact", { reason: "threshold", willRetry: false, preparation: prep(120_000) });
+    h.emit("session_before_compact", {
+      reason: "threshold",
+      willRetry: false,
+      preparation: prep(120_000),
+    });
 
     const entries = h.appendedEntries.filter((e) => e.customType === "vmem-journal");
     assert.equal(entries.length, 1, "exactly one journal entry");
@@ -1128,7 +1202,9 @@ describe("decision journal", () => {
     for (const te of toolEvents) h.emit("tool_result", te);
     h.setProjectionMessages(messages);
 
-    const projected = h.emit("context_with_system", { messages }) as { messages: unknown[] } | undefined;
+    const projected = h.emit("context_with_system", { messages }) as
+      | { messages: unknown[] }
+      | undefined;
     assert.ok(projected, "projection survives a journal failure");
     assert.ok((projected!.messages as unknown[]).length > 0);
     assert.equal(
@@ -1182,7 +1258,10 @@ describe("compaction stall sequence: one warning per episode, never a wedge", ()
           reason: "threshold",
           willRetry: false,
           preparation: stalledPrep(STALLED),
-        }) as { cancel?: boolean; compaction?: { summary?: string; details?: { compactor?: string } } };
+        }) as {
+          cancel?: boolean;
+          compaction?: { summary?: string; details?: { compactor?: string } };
+        };
 
       // B1a/B1b: five attempts at the same count, none may cancel, all get our summary.
       const results = Array.from({ length: 5 }, emitStalled);
@@ -1327,8 +1406,6 @@ describe("review regression: compaction boundaries", () => {
   });
 });
 
-
-
 describe("vmem_recall tool", () => {
   let dir: string;
   let fileSeq = 0;
@@ -1338,7 +1415,12 @@ describe("vmem_recall tool", () => {
     writeFileSync(
       file,
       [
-        JSON.stringify({ type: "session", id: "s1", timestamp: "2025-01-01T00:00:00.000Z", cwd: dir }),
+        JSON.stringify({
+          type: "session",
+          id: "s1",
+          timestamp: "2025-01-01T00:00:00.000Z",
+          cwd: dir,
+        }),
         ...lines,
       ].join("\n") + "\n",
     );
@@ -1397,7 +1479,9 @@ describe("vmem_recall tool", () => {
       userEntry("e3", "e2", "GAMMA_BRANCH"),
       userEntry("e4", "e1", "DELTA_BRANCH"),
     ]);
-    const beta = await harnessWithSession(file, "e2").callTool("vmem_recall", { query: "BETA_BRANCH" });
+    const beta = await harnessWithSession(file, "e2").callTool("vmem_recall", {
+      query: "BETA_BRANCH",
+    });
     assert.equal((beta.details as { totalHits: number }).totalHits, 1);
     const otherBranch = harnessWithSession(file, "e4");
     const missing = await otherBranch.callTool("vmem_recall", { query: "BETA_BRANCH" });
@@ -1444,5 +1528,86 @@ describe("vmem_recall tool", () => {
     const text = result.content[0]!.text as string;
     assert.ok(text.includes("not found"), text);
     assert.equal((result.details as { totalRows: number }).totalRows, 1);
+  });
+  it("keeps folding, compaction, and recall links actionable end to end", async () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "vmem-recall-links-"));
+    try {
+      const { messages, toolEvents } = buildFlushMessages(18, 120);
+      const needle = "RECALL_LINK_NEEDLE";
+      const firstToolEvent = toolEvents[0] as { content: Array<{ type: "text"; text: string }> };
+      const original = firstToolEvent.content[0]!.text;
+      const content = [{ type: "text" as const, text: `${needle}\n${original}` }];
+      firstToolEvent.content = content;
+      const firstToolMessage = messages.find((message) => message.role === "toolResult");
+      assert.ok(firstToolMessage);
+      firstToolMessage.content = content;
+
+      const rawEntries = messages.map((message, index) => ({
+        type: "message",
+        id: `raw-${index + 1}`,
+        parentId: index === 0 ? null : `raw-${index}`,
+        timestamp: "2025-01-01T00:00:00.000Z",
+        message,
+      }));
+      const file = writeSession(rawEntries.map((entry) => JSON.stringify(entry)));
+      const leafId = rawEntries[rawEntries.length - 1]!.id;
+      const h = createMockHarness({
+        cwd: tempDir,
+        sessionId: "recall-links",
+        hasUI: false,
+        contextWindow: 40_000,
+        sessionFile: file,
+        leafId,
+        branchEntries: rawEntries,
+      });
+      for (const toolEvent of toolEvents) h.emit("tool_result", toolEvent);
+      const projected = h.emit("context_with_system", { messages }) as
+        | { messages: Array<Record<string, unknown>> }
+        | undefined;
+      assert.ok(projected, "expected the tool results to fold");
+      const folded = projected.messages.find(
+        (message) =>
+          message.role === "toolResult" && JSON.stringify(message.content).includes("[Paged out #"),
+      );
+      const refId = JSON.stringify(folded?.content).match(/Paged out #(obs_\d+)/)?.[1];
+      assert.ok(refId, "expected a folded read_ref handle");
+
+      const preparation = {
+        firstKeptEntryId: leafId,
+        messagesToSummarize: projected.messages.slice(0, -1),
+        turnPrefixMessages: [],
+        isSplitTurn: false,
+        tokensBefore: 120_000,
+        fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
+        settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+      };
+      const compacted = h.emit("session_before_compact", {
+        reason: "manual",
+        willRetry: false,
+        preparation,
+        branchEntries: rawEntries,
+      }) as { compaction?: { summary: string } } | undefined;
+      assert.ok(compacted?.compaction, "expected deterministic compaction");
+      const summary = compacted.compaction.summary;
+      assert.ok(
+        summary.includes(`read_ref("${refId}")`),
+        "summary must contain an executable read_ref link",
+      );
+
+      const search = await h.callTool("vmem_recall", { query: needle });
+      const hit = (search.details as { hits: Array<{ n: number }> }).hits[0];
+      assert.ok(hit, "expected the raw tool result to be recallable");
+      assert.ok(
+        summary.includes(`vmem_recall({ expand: [${hit.n}] })`),
+        "summary must embed the recall row link",
+      );
+
+      const restored = await h.callTool("read_ref", { id: refId });
+      assert.match(restored.content[0]!.text, new RegExp(needle));
+      const expanded = await h.callTool("vmem_recall", { expand: [hit.n] });
+      assert.match(expanded.content[0]!.text, new RegExp(needle));
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

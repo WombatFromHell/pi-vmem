@@ -8,11 +8,7 @@ import type {
   SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import {
-  hasExplicitOverride,
-  parseVmemConfig,
-  resolveVmemConfig,
-} from "./core/config.ts";
+import { hasExplicitOverride, parseVmemConfig, resolveVmemConfig } from "./core/config.ts";
 import {
   computeAdaptiveMinBatchTokens,
   DEFAULT_ENGINE_SETTINGS,
@@ -29,7 +25,7 @@ import {
 } from "./core/index.ts";
 import { buildDeterministicSummary, summaryBudgetChars } from "./core/compaction-summary.ts";
 import { calibrateCharsPerToken, estimateMessageContentChars } from "./core/token-estimate.ts";
-import { recallExpand, recallSearch } from "./core/recall.ts";
+import { recallExpand, recallRowNumbers, recallSearch } from "./core/recall.ts";
 
 const CHECKPOINT_ENTRY_TYPE = "vmem-checkpoint";
 // shortcut: sessions written before the vctx -> vmem rename carry the old customType; still read
@@ -59,7 +55,6 @@ const ReadRefParams = Type.Object({
   ),
 });
 
-
 const RecallParams = Type.Object({
   query: Type.Optional(
     Type.String({
@@ -70,14 +65,21 @@ const RecallParams = Type.Object({
   expand: Type.Optional(
     Type.Array(Type.Integer({ minimum: 1 }), {
       maxItems: 5,
-      description: "Row numbers (#N from a previous search) to expand to full text. Max 5 rows per call.",
+      description:
+        "Row numbers (#N from a previous search) to expand to full text. Max 5 rows per call.",
     }),
   ),
   startLine: Type.Optional(
-    Type.Integer({ minimum: 1, description: "Optional 1-indexed starting line within each expanded row." }),
+    Type.Integer({
+      minimum: 1,
+      description: "Optional 1-indexed starting line within each expanded row.",
+    }),
   ),
   endLine: Type.Optional(
-    Type.Integer({ minimum: 1, description: "Optional 1-indexed ending line within each expanded row." }),
+    Type.Integer({
+      minimum: 1,
+      description: "Optional 1-indexed ending line within each expanded row.",
+    }),
   ),
 });
 
@@ -150,9 +152,15 @@ function resolveEffectiveContextWindow(pi: ExtensionAPI, ctx: ExtensionContext):
   try {
     const compaction = pi.getSettings().compaction;
     const modelKey = model ? `${model.provider}/${model.id}` : undefined;
-    const overrideReserve = modelKey ? compaction?.modelOverrides?.[modelKey]?.reserveTokens : undefined;
+    const overrideReserve = modelKey
+      ? compaction?.modelOverrides?.[modelKey]?.reserveTokens
+      : undefined;
     const configuredReserve = overrideReserve ?? compaction?.reserveTokens;
-    if (typeof configuredReserve === "number" && Number.isFinite(configuredReserve) && configuredReserve >= 0) {
+    if (
+      typeof configuredReserve === "number" &&
+      Number.isFinite(configuredReserve) &&
+      configuredReserve >= 0
+    ) {
       reserveTokens = configuredReserve;
     }
   } catch {
@@ -193,7 +201,10 @@ function buildRuntimeInfo(
     cacheWriteMultiplier: pricing.cacheWriteMultiplier,
     minBatchTokens: hasExplicitMinBatch
       ? undefined
-      : computeAdaptiveMinBatchTokens(effectiveContextWindow, DEFAULT_ENGINE_SETTINGS.minBatchTokens),
+      : computeAdaptiveMinBatchTokens(
+          effectiveContextWindow,
+          DEFAULT_ENGINE_SETTINGS.minBatchTokens,
+        ),
     charsPerToken,
     hasModelCost,
     sessionUserMessageCount,
@@ -254,6 +265,24 @@ export function formatAutoFlushNotification(
   return `⚡ pi-vmem folded ${foldedInBatch} ${itemLabel} (~${reclaimedTokens.toLocaleString()} tokens reclaimed, ${formatFlushReason(reason)})`;
 }
 
+function recallRefsForCompaction(
+  event: SessionBeforeCompactEvent,
+  ctx: ExtensionContext,
+  skipCustomTypes: readonly string[],
+): number[] {
+  const sessionFile = ctx.sessionManager.getSessionFile();
+  const firstKeptEntryId = event.preparation?.firstKeptEntryId;
+  const branchEntries = event.branchEntries ?? [];
+  if (!sessionFile || !firstKeptEntryId) return [];
+  const cutIndex = branchEntries.findIndex((entry) => entry.id === firstKeptEntryId);
+  if (cutIndex <= 0) return [];
+  const entryIds = branchEntries.slice(0, cutIndex).map((entry) => entry.id);
+  return recallRowNumbers(sessionFile, entryIds, {
+    skipCustomTypes,
+    leafId: ctx.sessionManager.getLeafId(),
+  });
+}
+
 /**
  * Folding could not clear the ceiling, so Pi would compact. Hand it a
  * deterministic summary instead of an LLM round-trip: same cut
@@ -264,6 +293,7 @@ function deterministicCompaction(
   event: SessionBeforeCompactEvent,
   config: ReturnType<typeof resolveVmemConfig>,
   fallbackCharsPerToken: number | undefined,
+  ctx: ExtensionContext,
 ): { compaction: CompactionResult } | undefined {
   if (config.compaction.mode === "delegate") return undefined;
   const preparation = event.preparation;
@@ -274,10 +304,10 @@ function deterministicCompaction(
     preparation.messagesToSummarize.reduce(
       (sum, m) => sum + estimateMessageContentChars((m as { content?: unknown }).content),
       0,
-    ) +
-    (preparation.previousSummary?.length ?? 0);
+    ) + (preparation.previousSummary?.length ?? 0);
   const calibration = calibrateCharsPerToken(sourceChars, preparation.tokensBefore);
-  const charsPerToken = calibration.mode === "calibrated" ? calibration.charsPerToken : (fallbackCharsPerToken ?? 4);
+  const charsPerToken =
+    calibration.mode === "calibrated" ? calibration.charsPerToken : (fallbackCharsPerToken ?? 4);
 
   const summary = buildDeterministicSummary({
     messagesToSummarize: preparation.messagesToSummarize as VmemMessageLike[],
@@ -288,6 +318,7 @@ function deterministicCompaction(
     charsPerToken,
     skipCustomTypes: config.skipCustomTypes,
     maxChars: summaryBudgetChars(preparation.messagesToSummarize.length, charsPerToken),
+    recallRefs: recallRefsForCompaction(event, ctx, config.skipCustomTypes),
   });
   if (!summary.trim()) return undefined;
 
@@ -332,13 +363,21 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     try {
       pi.appendEntry(JOURNAL_ENTRY_TYPE, entry);
     } catch (error) {
-      console.error(`[pi-vmem] journal write failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(
+        `[pi-vmem] journal write failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   };
 
   const journalFold = (
     source: string,
-    refs: readonly { refId: string; artifactKey: string; contentSha256?: string; bytes: number; lines: number }[],
+    refs: readonly {
+      refId: string;
+      artifactKey: string;
+      contentSha256?: string;
+      bytes: number;
+      lines: number;
+    }[],
     reclaimedTokens: number,
     reason: string,
   ): void => {
@@ -373,7 +412,8 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     }
     if (typeof e.compactionNoProgress === "number") compactionNoProgress = e.compactionNoProgress;
     if (typeof e.stallWarned === "boolean") stallWarned = e.stallWarned;
-    if (typeof e.lastPassedTokensBefore === "number") lastPassedTokensBefore = e.lastPassedTokensBefore;
+    if (typeof e.lastPassedTokensBefore === "number")
+      lastPassedTokensBefore = e.lastPassedTokensBefore;
   };
 
   const ensureEngine = (ctx: ExtensionContext): VirtualContextEngine => {
@@ -396,7 +436,10 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     if (!ctx.hasUI || !engine || !meter) return;
     const stats = engine.getStats();
     const m = meter.getStats();
-    const mode = detectGateMode(buildRuntimeInfo(pi, ctx, observedCharsPerToken), engine.config.mode);
+    const mode = detectGateMode(
+      buildRuntimeInfo(pi, ctx, observedCharsPerToken),
+      engine.config.mode,
+    );
     const cacheText = m.warmTurns > 0 ? formatPercent(m.warmCumulativeHitRate) : "--";
     ctx.ui.setStatus(
       STATUS_KEY,
@@ -434,7 +477,8 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     for (const entry of ctx.sessionManager.getBranch()) {
       if (
         entry.type === "custom" &&
-        (entry.customType === CHECKPOINT_ENTRY_TYPE || LEGACY_CHECKPOINT_ENTRY_TYPES.has(entry.customType))
+        (entry.customType === CHECKPOINT_ENTRY_TYPE ||
+          LEGACY_CHECKPOINT_ENTRY_TYPES.has(entry.customType))
       ) {
         checkpoints.push(entry.data);
       }
@@ -503,7 +547,12 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     );
 
     if (projected.didFlush) {
-      journalFold("projection", projected.foldedRefs, projected.reclaimedTokens, projected.gateDecision.reason);
+      journalFold(
+        "projection",
+        projected.foldedRefs,
+        projected.reclaimedTokens,
+        projected.gateDecision.reason,
+      );
     }
 
     if (projected.didFlush && projected.checkpoint) {
@@ -557,13 +606,9 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
     if (msg.role !== "assistant" || !msg.usage || lastProjectedEquivChars < 4_000) {
       return;
     }
-    const actualInputTokens =
-      msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite;
+    const actualInputTokens = msg.usage.input + msg.usage.cacheRead + msg.usage.cacheWrite;
     if (actualInputTokens >= 1_000) {
-      const sampleRatio = Math.max(
-        2.0,
-        Math.min(5.5, lastProjectedEquivChars / actualInputTokens),
-      );
+      const sampleRatio = Math.max(2.0, Math.min(5.5, lastProjectedEquivChars / actualInputTokens));
       // Smooth update so tokenizer density adapts to the active model & repo without jitter.
       observedCharsPerToken = observedCharsPerToken * 0.4 + sampleRatio * 0.6;
     }
@@ -612,7 +657,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
           );
         }
       }
-      const result = deterministicCompaction(event, vmemConfig(), observedCharsPerToken);
+      const result = deterministicCompaction(event, vmemConfig(), observedCharsPerToken, ctx);
       journal({
         kind: "compact",
         reason: event.reason,
@@ -705,7 +750,7 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
         details: { action: "error" },
         isError: true,
       });
-      if ((query.length > 0) === (expand.length > 0)) {
+      if (query.length > 0 === expand.length > 0) {
         return fail("Use either query or expand, not both, and provide exactly one.");
       }
       const sessionFile = ctx.sessionManager.getSessionFile();
@@ -714,7 +759,11 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
       }
       const skipCustomTypes = vmemConfig().skipCustomTypes;
       if (query.length > 0) {
-        const result = await recallSearch(sessionFile, { query, skipCustomTypes, leafId: ctx.sessionManager.getLeafId() });
+        const result = await recallSearch(sessionFile, {
+          query,
+          skipCustomTypes,
+          leafId: ctx.sessionManager.getLeafId(),
+        });
         const lines = [
           `Recall search over the session file (${result.totalRows} recallable rows, active lineage).`,
         ];
@@ -727,7 +776,9 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
         if (result.totalHits === 0) {
           lines.push("No rows matched; refine the query or expand a row by #N.");
         } else if (result.hitsCapped) {
-          lines.push(`Showing ${result.hits.length} of ${result.totalHits} matches; refine the query to narrow.`);
+          lines.push(
+            `Showing ${result.hits.length} of ${result.totalHits} matches; refine the query to narrow.`,
+          );
         }
         lines.push("Expand full text with expand:[#N].");
         return {
@@ -755,7 +806,13 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
         });
         totalRows = r.totalRows;
         parts.push(r.text);
-        rows.push({ n: r.n, found: r.found, truncated: r.truncated, startLine: r.startLine, endLine: r.endLine });
+        rows.push({
+          n: r.n,
+          found: r.found,
+          truncated: r.truncated,
+          startLine: r.startLine,
+          endLine: r.endLine,
+        });
       }
       return {
         content: [{ type: "text", text: parts.join("\n\n") }],
@@ -765,7 +822,8 @@ export default function piVmemExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("vmem", {
-    description: "Inspect or control the Virtual Context Engine (status | manifest | flush | pins | unpin <key>)",
+    description:
+      "Inspect or control the Virtual Context Engine (status | manifest | flush | pins | unpin <key>)",
     getArgumentCompletions: (prefix) => {
       const subcommands = ["status", "manifest", "flush", "pins", "unpin"];
       return subcommands

@@ -35,6 +35,7 @@ Architecture, algorithms and the invariants that hold the design together live i
 - **Deterministic compaction.** When folding cannot clear the ceiling, vmem builds a structured
   summary from ranked blocks and Pi's own measured token count. `manual` and retry reasons get the
   same treatment; Pi's LLM summarizer is used for `delegate` mode or when vmem cannot build a summary.
+  Summaries embed executable `read_ref` and `vmem_recall` expand links for recoverable rows.
 - **Own-cache metering.** Per-turn LCP hit rate against the session's own prior payloads, logged to
   `.pi/vmem/<sessionId>/metrics.jsonl`, plus a `vmem-journal` entry per fold and compaction decision.
 - **Turn-1 hygiene (HSA).** Silent empty outputs from non-error search tools become explicit

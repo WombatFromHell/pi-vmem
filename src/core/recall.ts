@@ -88,7 +88,11 @@ const indexCache = new Map<
 >();
 const CACHE_MAX_ENTRIES = 4;
 
-function loadRows(sessionFile: string, skip: ReadonlySet<string>, leafId?: string | null): RecallRow[] | null {
+function loadRows(
+  sessionFile: string,
+  skip: ReadonlySet<string>,
+  leafId?: string | null,
+): RecallRow[] | null {
   const leafKey = leafId === undefined ? "last" : leafId === null ? "none" : `id:${leafId}`;
   const skipKey = [...skip].sort().join("\u0000");
   let stat;
@@ -100,7 +104,13 @@ function loadRows(sessionFile: string, skip: ReadonlySet<string>, leafId?: strin
   if (!stat.isFile() || stat.size === 0) return null;
 
   const cached = indexCache.get(sessionFile);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.skipKey === skipKey && cached.leafKey === leafKey) {
+  if (
+    cached &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.size === stat.size &&
+    cached.skipKey === skipKey &&
+    cached.leafKey === leafKey
+  ) {
     return cached.rows;
   }
 
@@ -126,7 +136,8 @@ function loadRows(sessionFile: string, skip: ReadonlySet<string>, leafId?: strin
     lastLeafId = entry.id;
   }
 
-  const selectedLeafId = leafId === undefined ? lastLeafId : leafId && entries.has(leafId) ? leafId : null;
+  const selectedLeafId =
+    leafId === undefined ? lastLeafId : leafId && entries.has(leafId) ? leafId : null;
   const rows = buildRows(entries, selectedLeafId, skip);
   if (indexCache.size >= CACHE_MAX_ENTRIES) {
     indexCache.delete(indexCache.keys().next().value as string);
@@ -135,7 +146,11 @@ function loadRows(sessionFile: string, skip: ReadonlySet<string>, leafId?: strin
   return rows;
 }
 
-function buildRows(entries: Map<string, RawEntry>, leafId: string | null, skip: ReadonlySet<string>): RecallRow[] {
+function buildRows(
+  entries: Map<string, RawEntry>,
+  leafId: string | null,
+  skip: ReadonlySet<string>,
+): RecallRow[] {
   // Walk leaf -> root via parentId, with a visited-set cycle guard; only the
   // leaf's ancestry is recallable (sibling branches are excluded).
   const pathIds: string[] = [];
@@ -209,7 +224,8 @@ function collectContent(content: unknown, out: string[]): void {
     } else if (b.type === "toolCall") {
       // Tool name + clipped args: enough to find a call, never the full payload.
       out.push(typeof b.name === "string" ? b.name : "toolCall");
-      const args = typeof b.arguments === "string" ? b.arguments : JSON.stringify(b.arguments ?? {});
+      const args =
+        typeof b.arguments === "string" ? b.arguments : JSON.stringify(b.arguments ?? {});
       out.push(args.length > ARG_CLIP ? args.slice(0, ARG_CLIP) + "…" : args);
     }
     // thinking and image blocks are skipped: opaque payloads, not recallable text.
@@ -230,11 +246,23 @@ export async function recallSearch(
     ),
   ];
   if (terms.length === 0) {
-    return { hits: [], totalHits: 0, hitsCapped: false, totalRows: 0, note: "Empty query; provide search terms." };
+    return {
+      hits: [],
+      totalHits: 0,
+      hitsCapped: false,
+      totalRows: 0,
+      note: "Empty query; provide search terms.",
+    };
   }
   const rows = loadRows(sessionFile, new Set(options.skipCustomTypes ?? []), options.leafId);
   if (!rows) {
-    return { hits: [], totalHits: 0, hitsCapped: false, totalRows: 0, note: `Session file not readable: ${sessionFile}` };
+    return {
+      hits: [],
+      totalHits: 0,
+      hitsCapped: false,
+      totalRows: 0,
+      note: `Session file not readable: ${sessionFile}`,
+    };
   }
 
   const scored: Array<{ row: RecallRow; score: number }> = [];
@@ -326,4 +354,16 @@ export async function recallExpand(
     endLine: sliced.endLine,
     truncated: sliced.truncated ?? false,
   };
+}
+
+/** Return recall row numbers for raw entry IDs, preserving root-to-leaf order. */
+export function recallRowNumbers(
+  sessionFile: string,
+  entryIds: readonly string[],
+  options: { skipCustomTypes?: readonly string[]; leafId?: string | null } = {},
+): number[] {
+  const rows = loadRows(sessionFile, new Set(options.skipCustomTypes ?? []), options.leafId);
+  if (!rows) return [];
+  const wanted = new Set(entryIds);
+  return rows.filter((row) => wanted.has(row.id)).map((row) => row.n);
 }

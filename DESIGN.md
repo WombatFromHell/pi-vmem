@@ -284,6 +284,10 @@ Malformed or mid-write lines fail open. Expand reuses
 The standing cost is tool-definition tokens billed per request (invariant 7); the description
 is kept lean and the meter logs the cost.
 
+Deterministic compaction summaries include executable `read_ref("obs_...")` calls and
+`vmem_recall({ expand: [N] })` links for raw rows in the summarized range; the integration
+test executes both paths.
+
 The current adapter is Pi-specific: `src/index.ts` passes Pi's `getLeafId()` into the core recall APIs.
 DSH v0.3.0+ portability is a later evaluation; inspect its actual session-manager API and JSONL schema before
 adapting it, and do not assume compatibility.
@@ -297,5 +301,5 @@ Its unconditional per-request projection rewrite is the cache-destroying pattern
 in Claude Code issue #94177 and would fight invariant 1 (prefix invariance between
 flushes). Its only novel piece — a write-time ledger for gate prediction — is marginal:
 `analyzeColdCandidates` computes reclaim on demand and `vmem-journal`/`metrics.jsonl`
-already exist. Deferred recall features (regex, paging, touched mode, branch scope, `#N`
-refs in summaries) carry explicit upgrade criteria in `.pi/PLAN-recall.md`.
+already exist. Deferred recall features (regex, paging, touched mode, branch scope,
+range/drill modes) carry explicit upgrade criteria in `.pi/PLAN-recall.md`.
