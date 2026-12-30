@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -16,11 +17,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import {
+  BLOB_CHUNK_ENTRY_BYTES,
+  BLOB_CODEC,
+  BLOB_HEADER_BYTES,
+  decodeChunkText,
+  encodeChunkedBlob,
+  parseBlobChunkTable,
+  parseBlobHeader,
+  verifyChunkedBlob,
+} from "./blob.ts";
 import { UNKNOWN_SENTINEL } from "./hsa.ts";
 import type { ManifestEntry } from "./types.ts";
 
 const VALID_REF_ID = /^obs_\d+$/;
-const REF_FILENAME_PATTERN = /^obs_(\d+)\.txt$/;
+const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
+const ANCHOR_VERSION = 1;
 const FILE_ORIENTED_TOOLS = new Set(["read", "read_file", "view", "get_file", "edit", "write"]);
 const SHELL_ORIENTED_TOOLS = new Set(["bash", "powershell", "exec", "shell"]);
 const O_NOFOLLOW_FLAG = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
@@ -425,12 +437,116 @@ export interface ReadRefOptions {
   maxBytes?: number;
 }
 
+interface RefAnchorRecord {
+  version: 1;
+  codec: typeof BLOB_CODEC;
+  refId: string;
+  sha256: string;
+  bytes: number;
+  lines: number;
+  chunkCount: number;
+}
+
+function isRefAnchorRecord(value: unknown): value is RefAnchorRecord {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record.version === ANCHOR_VERSION &&
+    record.codec === BLOB_CODEC &&
+    typeof record.refId === "string" &&
+    VALID_REF_ID.test(record.refId) &&
+    typeof record.sha256 === "string" &&
+    SHA256_HEX_PATTERN.test(record.sha256) &&
+    typeof record.bytes === "number" &&
+    Number.isSafeInteger(record.bytes) &&
+    record.bytes >= 0 &&
+    typeof record.lines === "number" &&
+    Number.isSafeInteger(record.lines) &&
+    record.lines >= 0 &&
+    typeof record.chunkCount === "number" &&
+    Number.isSafeInteger(record.chunkCount) &&
+    record.chunkCount >= 0
+  );
+}
+
+function readFdRange(fd: number, offset: number, length: number): Buffer {
+  const buffer = Buffer.alloc(length);
+  let read = 0;
+  while (read < length) {
+    const count = readSync(fd, buffer, read, length - read, offset + read);
+    if (count <= 0) {
+      throw new Error("Unexpected end of chunked blob while reading.");
+    }
+    read += count;
+  }
+  return buffer;
+}
+
+function sliceLineArray(
+  lines: readonly string[],
+  totalLines: number,
+  clampedStart: number,
+  clampedEnd: number,
+  cap?: number,
+): StoredRefReadResult {
+  if (cap === undefined) {
+    return {
+      found: true,
+      text: lines.join("\n"),
+      totalLines,
+      startLine: clampedStart,
+      endLine: clampedEnd,
+      truncated: false,
+    };
+  }
+
+  const outLines: string[] = [];
+  let usedBytes = 0;
+  let actualEnd = clampedStart - 1;
+  let truncated = false;
+
+  for (let offset = 0; offset < lines.length; offset += 1) {
+    const line = lines[offset]!;
+    const sepBytes = outLines.length > 0 ? 1 : 0;
+    const lineBytes = Buffer.byteLength(line, "utf8");
+
+    if (outLines.length === 0 && lineBytes > cap) {
+      outLines.push(truncateUtf8ToMaxBytes(line, cap));
+      actualEnd = clampedStart + offset;
+      truncated = true;
+      break;
+    }
+
+    if (usedBytes + sepBytes + lineBytes > cap) {
+      truncated = true;
+      break;
+    }
+
+    outLines.push(line);
+    usedBytes += sepBytes + lineBytes;
+    actualEnd = clampedStart + offset;
+  }
+
+  const nextStartLine = truncated && actualEnd < totalLines ? actualEnd + 1 : undefined;
+  return {
+    found: true,
+    text: outLines.join("\n"),
+    totalLines,
+    startLine: clampedStart,
+    endLine: Math.max(clampedStart, actualEnd),
+    truncated,
+    nextStartLine,
+  };
+}
+
 export class VirtualContextStore {
   readonly storageRoot: string;
   readonly sessionId: string;
   readonly sanitizedSessionId: string;
   readonly sessionDir: string;
   readonly refsDir: string;
+  readonly blobsDir: string;
+  readonly manifestPath: string;
   readonly metricsPath: string;
 
   constructor(storageRoot: string, sessionId: string) {
@@ -439,14 +555,46 @@ export class VirtualContextStore {
     this.sanitizedSessionId = sanitizeSessionId(sessionId);
     this.sessionDir = path.join(storageRoot, this.sanitizedSessionId);
     this.refsDir = path.join(this.sessionDir, "refs");
+    this.blobsDir = path.join(this.sessionDir, "blobs");
+    this.manifestPath = path.join(this.refsDir, "manifest.jsonl");
     this.metricsPath = path.join(this.sessionDir, "metrics.jsonl");
   }
 
-  getRefPath(refId: string): string {
-    if (!VALID_REF_ID.test(refId)) {
-      throw new Error(`Invalid refId "${refId}". Expected format "obs_001".`);
+  getBlobPath(sha256: string): string {
+    if (!SHA256_HEX_PATTERN.test(sha256)) {
+      throw new Error(`Invalid content hash "${sha256}".`);
     }
-    return path.join(this.refsDir, `${refId}.txt`);
+    return path.join(this.blobsDir, `${sha256}.zst`);
+  }
+
+  private loadAnchors(): Map<string, RefAnchorRecord> {
+    const anchors = new Map<string, RefAnchorRecord>();
+    if (!verifyExistingDirectoryChain(this.storageRoot, [this.sanitizedSessionId, "refs"])) {
+      return anchors;
+    }
+    let manifest: string;
+    try {
+      const stat = lstatSync(this.manifestPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new Error(
+          `Refusing to read symlink or non-regular ref manifest "${this.manifestPath}".`,
+        );
+      }
+      manifest = readFileSync(this.manifestPath, "utf8");
+    } catch (err) {
+      if (isNodeError(err, "ENOENT")) return anchors;
+      throw err;
+    }
+    for (const line of manifest.split("\n")) {
+      if (line.trim().length === 0) continue;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (isRefAnchorRecord(parsed)) anchors.set(parsed.refId, parsed);
+      } catch {
+        // Ignore malformed manifest rows like recall ignores malformed session lines.
+      }
+    }
+    return anchors;
   }
 
   getMaxRefSeq(): number {
@@ -454,8 +602,8 @@ export class VirtualContextStore {
       return 0;
     }
     let maxSeq = 0;
-    for (const name of readdirSync(this.refsDir)) {
-      const match = REF_FILENAME_PATTERN.exec(name);
+    for (const refId of this.loadAnchors().keys()) {
+      const match = /^obs_(\d+)$/.exec(refId);
       if (!match) continue;
       const seq = Number.parseInt(match[1]!, 10);
       if (Number.isSafeInteger(seq) && seq > maxSeq) {
@@ -465,34 +613,34 @@ export class VirtualContextStore {
     return maxSeq;
   }
 
-  writeRef(refId: string, content: string, options: WriteRefOptions = {}): StoredRefWriteResult {
-    const targetPath = this.getRefPath(refId);
-    ensureSafeDirectoryChain(this.storageRoot, [this.sanitizedSessionId, "refs"]);
-
+  private verifyOrWriteBlob(data: Buffer, sha256: string, blobPath: string): void {
     try {
-      const existing = lstatSync(targetPath);
+      const existing = lstatSync(blobPath);
       if (existing.isSymbolicLink() || !existing.isFile()) {
-        throw new Error(`Refusing to overwrite symlink or non-regular file "${targetPath}".`);
+        throw new Error(`Refusing to reuse symlink or non-regular blob "${blobPath}".`);
       }
-      if (!options.allowOverwrite) {
-        throw new Error(`Reference "${refId}" already exists on disk at "${targetPath}".`);
+      try {
+        verifyChunkedBlob(readFileSync(blobPath), sha256);
+      } catch (err) {
+        throw new Error(
+          `Content-addressed blob integrity failure for "${blobPath}": ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
+      return;
     } catch (err) {
-      if (!isNodeError(err, "ENOENT")) {
-        throw err;
-      }
+      if (!isNodeError(err, "ENOENT")) throw err;
     }
 
-    const tempPath = `${targetPath}.tmp.${process.pid}.${randomBytes(8).toString("hex")}`;
+    const tempPath = `${blobPath}.tmp.${process.pid}.${randomBytes(8).toString("hex")}`;
     const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW_FLAG;
     let fd: number | undefined;
     try {
       fd = openSync(tempPath, flags, FILE_MODE);
-      writeFileSync(fd, content, "utf8");
+      writeFileSync(fd, data);
       closeSync(fd);
       fd = undefined;
       tryChmod(tempPath, FILE_MODE);
-      renameSync(tempPath, targetPath);
+      renameSync(tempPath, blobPath);
     } catch (err) {
       if (fd !== undefined) {
         try {
@@ -508,15 +656,190 @@ export class VirtualContextStore {
       }
       throw err;
     }
+  }
+
+  private appendAnchor(
+    refId: string,
+    sha256: string,
+    bytes: number,
+    lines: number,
+    chunkCount: number,
+  ): void {
+    const record: RefAnchorRecord = {
+      version: ANCHOR_VERSION,
+      codec: BLOB_CODEC,
+      refId,
+      sha256,
+      bytes,
+      lines,
+      chunkCount,
+    };
+    appendLineSafeNoFollow(this.manifestPath, `${JSON.stringify(record)}\n`, this.storageRoot);
+  }
+
+  writeRef(refId: string, content: string, options: WriteRefOptions = {}): StoredRefWriteResult {
+    ensureSafeDirectoryChain(this.storageRoot, [this.sanitizedSessionId, "refs"]);
+    ensureSafeDirectoryChain(this.storageRoot, [this.sanitizedSessionId, "blobs"]);
+
+    const anchors = this.loadAnchors();
+    if (anchors.has(refId) && !options.allowOverwrite) {
+      throw new Error(`Reference "${refId}" already exists on disk at "${this.manifestPath}".`);
+    }
+
+    const encoded = encodeChunkedBlob(content);
+    const blobPath = this.getBlobPath(encoded.sha256);
+    this.verifyOrWriteBlob(encoded.data, encoded.sha256, blobPath);
+    this.appendAnchor(
+      refId,
+      encoded.sha256,
+      encoded.totalRawBytes,
+      encoded.totalLines,
+      encoded.chunkCount,
+    );
 
     return {
-      filePath: targetPath,
-      lines: countLines(content),
-      bytes: Buffer.byteLength(content, "utf8"),
-      // Hashed here because the content is already in memory; the journal uses it
-      // to show a folded artifact still matches what was archived.
-      sha256: createHash("sha256").update(content, "utf8").digest("hex"),
+      filePath: blobPath,
+      lines: encoded.totalLines,
+      bytes: encoded.totalRawBytes,
+      sha256: encoded.sha256,
     };
+  }
+
+  private readAnchoredRef(
+    refId: string,
+    anchor: RefAnchorRecord,
+    startLine?: number,
+    endLine?: number,
+    options: ReadRefOptions = {},
+  ): StoredRefReadResult {
+    const anchorMeta = {
+      found: false,
+      text: "",
+      totalLines: 0,
+      startLine: 1,
+      endLine: 0,
+    };
+    let blobsExist: boolean;
+    try {
+      blobsExist = verifyExistingDirectoryChain(this.storageRoot, [
+        this.sanitizedSessionId,
+        "blobs",
+      ]);
+    } catch (err) {
+      return {
+        ...anchorMeta,
+        error: err instanceof Error ? err.message : `Unsafe blobs directory for "${refId}".`,
+      };
+    }
+    if (!blobsExist) {
+      return { ...anchorMeta, error: `Reference "${refId}" blob is missing on disk.` };
+    }
+
+    const blobPath = this.getBlobPath(anchor.sha256);
+    let fd: number | undefined;
+    try {
+      const targetStat = lstatSync(blobPath);
+      if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+        return {
+          ...anchorMeta,
+          error: `Refusing to read symlink or non-regular reference blob "${refId}".`,
+        };
+      }
+      fd = openSync(blobPath, fsConstants.O_RDONLY | O_NOFOLLOW_FLAG);
+      const fdStat = fstatSync(fd);
+      if (!fdStat.isFile()) {
+        return { ...anchorMeta, error: `Refusing to read non-regular reference blob "${refId}".` };
+      }
+      const headerBuffer = readFdRange(fd, 0, BLOB_HEADER_BYTES);
+      const header = parseBlobHeader(headerBuffer);
+      if (
+        header.contentSha256 !== anchor.sha256 ||
+        header.totalLines !== anchor.lines ||
+        header.totalRawBytes !== anchor.bytes ||
+        header.chunkCount !== anchor.chunkCount
+      ) {
+        return {
+          ...anchorMeta,
+          error: `Reference "${refId}" manifest anchor does not match its blob header.`,
+        };
+      }
+      const indexBytes = header.chunkCount * BLOB_CHUNK_ENTRY_BYTES;
+      if (indexBytes > fdStat.size - BLOB_HEADER_BYTES) {
+        return { ...anchorMeta, error: `Reference "${refId}" blob index is truncated.` };
+      }
+      const indexBuffer = Buffer.alloc(BLOB_HEADER_BYTES + indexBytes);
+      headerBuffer.copy(indexBuffer, 0);
+      if (indexBytes > 0) {
+        readFdRange(fd, BLOB_HEADER_BYTES, indexBytes).copy(indexBuffer, BLOB_HEADER_BYTES);
+      }
+      const chunks = parseBlobChunkTable(indexBuffer, header, fdStat.size);
+
+      if (header.totalLines === 0) {
+        return {
+          found: true,
+          text: "",
+          totalLines: 0,
+          startLine: 1,
+          endLine: 0,
+          truncated: false,
+        };
+      }
+      const clampedStart =
+        startLine !== undefined
+          ? Math.max(1, Math.min(Math.floor(startLine), header.totalLines))
+          : 1;
+      const clampedEnd =
+        endLine !== undefined
+          ? Math.max(clampedStart, Math.min(Math.floor(endLine), header.totalLines))
+          : header.totalLines;
+      const cap =
+        options.maxBytes !== undefined && Number.isFinite(options.maxBytes) && options.maxBytes > 0
+          ? Math.floor(options.maxBytes)
+          : undefined;
+
+      const selectedLines: string[] = [];
+      let lineCursor = 1;
+      for (const chunk of chunks) {
+        const chunkStart = lineCursor;
+        const chunkEnd = lineCursor + chunk.lineCount - 1;
+        lineCursor = chunkEnd + 1;
+        if (chunkEnd < clampedStart) continue;
+        if (chunkStart > clampedEnd) break;
+        const stored = readFdRange(fd, chunk.offset, chunk.storedLength);
+        const chunkLines = decodeChunkText(chunk, stored).split("\n");
+        if (chunkLines.length !== chunk.lineCount) {
+          throw new Error("Chunked blob line count mismatch.");
+        }
+        const from = Math.max(clampedStart, chunkStart) - chunkStart;
+        const to = Math.min(clampedEnd, chunkEnd) - chunkStart;
+        for (let index = from; index <= to; index += 1) {
+          selectedLines.push(chunkLines[index]!);
+        }
+      }
+      if (selectedLines.length !== clampedEnd - clampedStart + 1) {
+        throw new Error("Chunked blob line range could not be reconstructed.");
+      }
+      return sliceLineArray(selectedLines, header.totalLines, clampedStart, clampedEnd, cap);
+    } catch (err) {
+      if (isNodeError(err, "ENOENT")) {
+        return { ...anchorMeta, error: `Reference "${refId}" blob is missing on disk.` };
+      }
+      if (isNodeError(err, "ELOOP")) {
+        return { ...anchorMeta, error: `Refusing to read symlinked reference "${refId}".` };
+      }
+      return {
+        ...anchorMeta,
+        error: `Reference "${refId}" is corrupt: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore close error
+        }
+      }
+    }
   }
 
   readRef(
@@ -561,67 +884,31 @@ export class VirtualContextStore {
       };
     }
 
-    const filePath = path.join(this.refsDir, `${refId}.txt`);
-    let fd: number | undefined;
-    let raw: string;
+    let anchor: RefAnchorRecord | undefined;
     try {
-      const targetStat = lstatSync(filePath);
-      if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
-        return {
-          found: false,
-          text: "",
-          totalLines: 0,
-          startLine: 1,
-          endLine: 0,
-          error: `Refusing to read symlink or non-regular reference "${refId}".`,
-        };
-      }
-      fd = openSync(filePath, fsConstants.O_RDONLY | O_NOFOLLOW_FLAG);
-      const fdStat = fstatSync(fd);
-      if (!fdStat.isFile()) {
-        return {
-          found: false,
-          text: "",
-          totalLines: 0,
-          startLine: 1,
-          endLine: 0,
-          error: `Refusing to read non-regular reference "${refId}".`,
-        };
-      }
-      raw = readFileSync(fd, "utf8");
+      anchor = this.loadAnchors().get(refId);
     } catch (err) {
-      if (isNodeError(err, "ENOENT")) {
-        return {
-          found: false,
-          text: "",
-          totalLines: 0,
-          startLine: 1,
-          endLine: 0,
-          error: `Reference "${refId}" not found on disk.`,
-        };
-      }
-      if (isNodeError(err, "ELOOP")) {
-        return {
-          found: false,
-          text: "",
-          totalLines: 0,
-          startLine: 1,
-          endLine: 0,
-          error: `Refusing to read symlinked reference "${refId}".`,
-        };
-      }
-      throw err;
-    } finally {
-      if (fd !== undefined) {
-        try {
-          closeSync(fd);
-        } catch {
-          // ignore close error
-        }
-      }
+      return {
+        found: false,
+        text: "",
+        totalLines: 0,
+        startLine: 1,
+        endLine: 0,
+        error: err instanceof Error ? err.message : `Unsafe ref manifest for "${refId}".`,
+      };
+    }
+    if (anchor) {
+      return this.readAnchoredRef(refId, anchor, startLine, endLine, options);
     }
 
-    return sliceTextLines(raw, startLine, endLine, options.maxBytes);
+    return {
+      found: false,
+      text: "",
+      totalLines: 0,
+      startLine: 1,
+      endLine: 0,
+      error: `Reference "${refId}" not found on disk.`,
+    };
   }
 
   formatManifest(
@@ -743,53 +1030,11 @@ export function sliceTextLines(
       ? Math.floor(maxBytes)
       : undefined;
 
-  if (cap === undefined) {
-    const sliced = allLines.slice(clampedStart - 1, clampedEnd).join("\n");
-    return {
-      found: true,
-      text: sliced,
-      totalLines,
-      startLine: clampedStart,
-      endLine: clampedEnd,
-      truncated: false,
-    };
-  }
-
-  const outLines: string[] = [];
-  let usedBytes = 0;
-  let actualEnd = clampedStart - 1;
-  let truncated = false;
-
-  for (let lineNo = clampedStart; lineNo <= clampedEnd; lineNo++) {
-    const line = allLines[lineNo - 1]!;
-    const sepBytes = outLines.length > 0 ? 1 : 0;
-    const lineBytes = Buffer.byteLength(line, "utf8");
-
-    if (outLines.length === 0 && lineBytes > cap) {
-      outLines.push(truncateUtf8ToMaxBytes(line, cap));
-      actualEnd = lineNo;
-      truncated = true;
-      break;
-    }
-
-    if (usedBytes + sepBytes + lineBytes > cap) {
-      truncated = true;
-      break;
-    }
-
-    outLines.push(line);
-    usedBytes += sepBytes + lineBytes;
-    actualEnd = lineNo;
-  }
-
-  const nextStartLine = truncated && actualEnd < totalLines ? actualEnd + 1 : undefined;
-  return {
-    found: true,
-    text: outLines.join("\n"),
+  return sliceLineArray(
+    allLines.slice(clampedStart - 1, clampedEnd),
     totalLines,
-    startLine: clampedStart,
-    endLine: Math.max(clampedStart, actualEnd),
-    truncated,
-    nextStartLine,
-  };
+    clampedStart,
+    clampedEnd,
+    cap,
+  );
 }

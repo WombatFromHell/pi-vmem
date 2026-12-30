@@ -26,9 +26,12 @@ Architecture, algorithms and the invariants that hold the design together live i
 - **Stable generations.** After the first fold, economic rewrites wait for a new user message;
   hard/local ceiling and emergency folds remain safety overrides. Raw active-session user counts
   preserve boundaries when Pi compaction removes old messages from the projection.
-- **Lossless paging.** Folded payloads are written atomically (`O_EXCL`, `0600` inside a `0700`
-  symlink-checked directory). `read_ref(id)` returns content at the conversation tail — historical
-  turns stay frozen — and pins the artifact so the working set does not thrash.
+- **Lossless paging with compact storage.** Folded payloads are stored as content-addressed
+  chunked-zstd blobs (`blobs/<sha256>.zst`, `0600` inside `0700`, symlink-checked directories) with
+  `obs_NNN -> sha256` anchors in `refs/manifest.jsonl`. Identical outputs share one blob.
+  `read_ref(id)` decompresses only the chunks covering the requested line range, returns content at
+  the conversation tail — historical turns stay frozen — and pins the artifact so the working set
+  does not thrash.
 - **Deterministic recall.** `vmem_recall` searches the raw session JSONL (active lineage)
   for content folded or compacted out of context; `expand: [N, ...]` returns full row text.
   No model calls, no history mutation.

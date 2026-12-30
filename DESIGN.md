@@ -211,7 +211,8 @@ Budget is size-relative (`1100`-`2000` tokens, `15` tokens per block) and calibr
 ```mermaid
 graph LR
   subgraph disk[".pi/vmem/session-id/"]
-    REFS["refs/obs_NNN.txt<br/>0600, O_EXCL"]
+    MAN["refs/manifest.jsonl<br/>refId -> sha256 anchors"]
+    BLOB["blobs/<sha256>.zst<br/>chunked zstd, 0600, O_EXCL"]
     MET["metrics.jsonl<br/>LCP hit rate per turn"]
   end
   subgraph entries["Pi session entries"]
@@ -219,12 +220,21 @@ graph LR
     JRN["vmem-journal:<br/>fold + compaction decisions"]
   end
 
-  ENGINE2["engine"] --> REFS
+  ENGINE2["engine"] --> MAN
+  ENGINE2 --> BLOB
   METER2["meter"] --> MET
   IDX2["index.ts"] --> CKPT
   IDX2 --> JRN
   CKPT -.rehydrated on session_start.-> ENGINE2
 ```
+
+Observation payloads are immutable content-addressed blobs. Identical content within a session
+shares one `<sha256>.zst` file; each `obs_NNN` anchor is a JSONL row in `refs/manifest.jsonl`
+(last valid row per ref wins, so overwrite semantics stay intact). The blob is a versioned binary
+container whose index splits text into 64 KiB line-aligned chunks, each independently zstd-compressed
+(or stored raw when compression expands it). `read_ref` verifies the header against its manifest
+anchor, seeks only overlapping chunks through the filename offset table, and reconstructs the
+requested line range. Ref lookup is manifest-only; obsolete `.txt` refs are not read.
 
 The engine never writes to Pi's session log itself; `exportCheckpoint()` returns a plain object and
 the adapter appends it. That keeps the core testable without Pi.
@@ -248,7 +258,7 @@ The full list is in [AGENTS.md](./AGENTS.md); these are the ones the code is sha
 
 ## 8. Testing
 
-`pnpm test` runs `node --test test/*.test.ts` (140 tests). What each layer proves:
+`pnpm test` runs `node --test test/*.test.ts` (146 tests). What each layer proves:
 
 | test                         | proves                                                                                              |
 | ---------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -258,7 +268,7 @@ The full list is in [AGENTS.md](./AGENTS.md); these are the ones the code is sha
 | `debt.test.ts`               | accrual, repayment, non-negativity, restart                                                         |
 | `compaction-summary.test.ts` | section order, drop ladder, determinism                                                             |
 | `rank.test.ts`               | block scoring and budget selection                                                                  |
-| `store.test.ts`              | atomic writes, symlink defence, pagination                                                          |
+| `store.test.ts`              | atomic writes, chunked-zstd blobs, content dedup, manifest anchors, symlink defence, pagination     |
 | `config.test.ts`             | env > file > default precedence                                                                     |
 | `no-model-calls.test.ts`     | no off-turn model call anywhere in the tree                                                         |
 | `extension.test.ts`          | the Pi adapter's hook wiring                                                                        |
