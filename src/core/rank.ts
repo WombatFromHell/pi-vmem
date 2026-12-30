@@ -87,10 +87,16 @@ export function extractBlocks(messages: readonly VmemMessageLike[]): RankedBlock
 export function selectBlocks(blocks: readonly RankedBlock[], budgetChars: number): RankedBlock[] {
   const ordered = [...blocks].sort((a, b) => b.score - a.score || a.index - b.index);
   const chosen: RankedBlock[] = [];
+  const seen = new Set<string>();
   let used = 0;
   for (const block of ordered) {
+    // pi-vcc deduplicates repeated commands/tool calls by normalized content;
+    // otherwise polling commands fill the anchor budget with copies of one line.
+    const key = `${block.kind}:${block.text.replace(/\s+/g, " ").trim()}`;
+    if (seen.has(key)) continue;
     const cost = block.text.length + 4;
     if (used + cost > budgetChars) continue;
+    seen.add(key);
     used += cost;
     chosen.push(block);
   }

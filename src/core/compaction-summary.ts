@@ -72,6 +72,62 @@ const clip = (text: string, max: number): string =>
 
 const section = (header: string, body: string[]): string => [`## ${header}`, ...body].join("\n");
 
+const NO_TASK = "(no user message in the summarized range)";
+const NO_STATE = "- (no assistant messages in range)";
+const SUMMARY_HEADERS = new Set([
+  "Task",
+  "Files Modified / Examined",
+  "Execution Anchors",
+  "Paged Out",
+  "Recall",
+  "Current State",
+  "Carried Forward",
+]);
+
+/**
+ * Parse a previous deterministic summary into its sections. Old summaries
+ * nested a raw copy of the prior summary inside Carried Forward; stop at the
+ * first repeated header so that legacy nested checkpoint text is not carried
+ * forward into the next summary again.
+ */
+function parsePreviousSummary(text: string): {
+  structured: boolean;
+  sections: Map<string, string[]>;
+} {
+  const sections = new Map<string, string[]>();
+  let structured = false;
+  let current: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^##\s+(.+?)\s*$/.exec(line);
+    if (match) {
+      const header = match[1]!;
+      if (sections.has(header)) break;
+      if (SUMMARY_HEADERS.has(header)) structured = true;
+      current = header;
+      sections.set(header, []);
+      continue;
+    }
+    if (current !== undefined) sections.get(current)!.push(line);
+  }
+  return { structured, sections };
+}
+
+const bulletItems = (body: readonly string[] | undefined): string[] =>
+  (body ?? [])
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("- ") && line !== "- (none)" && line !== NO_STATE);
+
+const mergeBullets = (fresh: readonly string[], previous: readonly string[]): string[] => {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const line of [...fresh, ...previous]) {
+    if (seen.has(line)) continue;
+    seen.add(line);
+    merged.push(line);
+  }
+  return merged;
+};
+
 export function buildDeterministicSummary(input: DeterministicSummaryInput): string {
   const {
     turnPrefixMessages,
@@ -93,10 +149,27 @@ export function buildDeterministicSummary(input: DeterministicSummaryInput): str
         )
       : input.messagesToSummarize;
 
+  const carried = previousSummary?.trim();
+  const parsedPrevious = carried ? parsePreviousSummary(carried) : undefined;
+  // Structured summaries merge section-by-section (pi-vcc's dedup-on-merge
+  // shape) instead of re-inlining the whole previous summary, which nested
+  // headers and duplicated anchors/handles/recall rows on every compaction.
+  const previousSections = parsedPrevious?.structured ? parsedPrevious.sections : undefined;
+  const previousItems = (header: string): string[] => bulletItems(previousSections?.get(header));
+  const previousText = (header: string): string =>
+    (previousSections?.get(header) ?? []).join("\n").trim();
+
   const task = messagesToSummarize.find(
     (m) => m.role === "user" && textOf(m.content).trim().length > 0,
   );
-  const taskLine = task ? textOf(task.content).trim() : "(no user message in the summarized range)";
+  const freshTask = task ? textOf(task.content).trim() : NO_TASK;
+  const previousTask = previousText("Task");
+  const taskLine =
+    freshTask !== NO_TASK
+      ? freshTask
+      : previousTask && previousTask !== NO_TASK
+        ? previousTask
+        : freshTask;
 
   const files: string[] = [];
   for (const [label, set] of [
@@ -106,6 +179,7 @@ export function buildDeterministicSummary(input: DeterministicSummaryInput): str
   ] as const) {
     for (const path of [...(set ?? [])].sort()) files.push(`- ${label}: ${clip(path, 200)}`);
   }
+  files.splice(0, files.length, ...mergeBullets(files, previousItems("Files Modified / Examined")));
 
   const toolCounts = new Map<string, number>();
   const handles: string[] = [];
@@ -123,34 +197,57 @@ export function buildDeterministicSummary(input: DeterministicSummaryInput): str
     }
     if (message.role === "assistant" && text.trim().length > 0) state.push(text.trim());
   }
+  for (const line of previousItems("Paged Out")) {
+    for (const match of line.matchAll(/\b(obs_\d+)\b/g)) {
+      const handle = match[1];
+      if (handle && !handles.includes(handle)) handles.push(handle);
+    }
+  }
 
   // Ranked, not counted: pi-vcc measured that *which* blocks survive is what
   // keeps a compacted session on task, so commands are selected under a
   // sub-budget by score instead of being tallied.
-  const anchors = selectBlocks(extractBlocks(messagesToSummarize), ANCHOR_BUDGET_CHARS).map(
+  const freshAnchors = selectBlocks(extractBlocks(messagesToSummarize), ANCHOR_BUDGET_CHARS).map(
     (block) => `- ${block.kind}: ${clip(block.text.replace(/\s+/g, " "), 160)}`,
   );
+  const anchorCandidates = mergeBullets(freshAnchors, previousItems("Execution Anchors"));
+  const anchors: string[] = [];
+  let anchorChars = 0;
+  for (const line of anchorCandidates) {
+    if (anchors.length > 0 && anchorChars + line.length + 1 > ANCHOR_BUDGET_CHARS) continue;
+    anchors.push(line);
+    anchorChars += line.length + 1;
+  }
 
-  const stateLines = state
+  const freshStateLines = state
     .slice(-MAX_STATE_MESSAGES)
     .map((text) => `- ${clip(text.replace(/\s+/g, " "), MAX_STATE_CHARS)}`);
   if (isSplitTurn && turnPrefixMessages.length > 0)
-    stateLines.push(`- Turn prefix carried: ${turnPrefixMessages.length} message(s).`);
+    freshStateLines.push(`- Turn prefix carried: ${turnPrefixMessages.length} message(s).`);
+  const stateLines = mergeBullets(freshStateLines, previousItems("Current State")).slice(
+    0,
+    MAX_STATE_MESSAGES,
+  );
 
   const paged = handles.slice(0, MAX_PAGED_HANDLES);
-  const recallRefs = [...new Set(input.recallRefs ?? [])]
+  const previousRecallRefs: number[] = [];
+  for (const line of previousItems("Recall")) {
+    const match = /^-\s+#(\d+):/.exec(line);
+    if (match) previousRecallRefs.push(Number(match[1]));
+  }
+  const recallRefs = [...new Set([...(input.recallRefs ?? []), ...previousRecallRefs])]
     .filter((n) => Number.isInteger(n) && n > 0)
     .sort((a, b) => a - b)
     .slice(0, MAX_PAGED_HANDLES);
 
-  const carried = previousSummary?.trim();
-  const carriedLines =
-    carried && carried.length > 0
-      ? [
+  const carriedLines = !carried
+    ? ["- (none)"]
+    : previousSections
+      ? ["- (merged into sections above)"]
+      : [
           clip(carried, MAX_CARRIED_CHARS),
           ...(carried.length > MAX_CARRIED_CHARS ? ["…[truncated]"] : []),
-        ]
-      : ["- (none)"];
+        ];
 
   const budget = maxChars ?? summaryBudgetChars(messagesToSummarize.length, charsPerToken);
   // Drop order is fixed: anchors carry the least signal per byte, then the
